@@ -25,6 +25,12 @@ const MODELOS_POR_CHAMADA = 3
  * ⚠️ Modelos GRATUITOS costumam ignorar `response_format` e devolver texto cru,
  * ou recusar `strict`. O adaptador DEGRADA em vez de falhar: tenta json_schema,
  * depois json_object, depois sem formato — e texto cru vira uma mensagem.
+ *
+ * ⚠️ DOIS TEMPOS (2026-12-08, docs/estudo-modelos-llm.md §0): com ferramentas E
+ * `json_schema` strict na mesma chamada, os gratuitos respondem o JSON na hora
+ * ("vou verificar para você") e NUNCA chamam ferramenta. Por isso, enquanto há
+ * ferramenta, a chamada vai sem `response_format`; se o modelo parar com texto
+ * que não está no esquema, uma chamada final SEM ferramentas pede o JSON.
  */
 export const PRESETS = {
   openrouter: { url: URL_COMPLETIONS, cadeia: true, strict: true },
@@ -32,8 +38,22 @@ export const PRESETS = {
   gemini: { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', cadeia: false, strict: false },
   cerebras: { url: 'https://api.cerebras.ai/v1/chat/completions', cadeia: false, strict: false },
   maritaca: { url: 'https://chat.maritaca.ai/api/chat/completions', cadeia: false, strict: false },
+  // Workers AI: the URL carries the account id, so the caller passes `url` (see `urlCloudflare`).
+  cloudflare: { url: '', cadeia: false, strict: false },
 } as const
 export type PresetCompat = keyof typeof PRESETS
+
+/** Endpoint OpenAI-compatível do Workers AI de uma conta Cloudflare. */
+export function urlCloudflare(contaId: string): string {
+  return `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(contaId.trim())}/ai/v1/chat/completions`
+}
+
+/**
+ * Pedido da chamada final, quando o modelo terminou com texto fora do esquema.
+ * ⚠️ Vai como `user`: system no meio da conversa é recusado por alguns fornecedores
+ *    compatíveis, e o teste de 2026-12-08 validou este texto em Groq e OpenRouter.
+ */
+const PEDIDO_DE_FORMATO = '[sistema] Agora devolva a resposta final ao cliente SOMENTE no JSON do <formato_obrigatorio>, sem texto fora dele.'
 
 export interface ConfigOpenRouterFerramentas {
   readonly apiKey: string
@@ -65,6 +85,7 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
     this.nome = preset
     this.#preset = PRESETS[preset]
     this.#url = cfg.url?.trim() || this.#preset.url
+    if (!this.#url) throw new Error(`preset ${preset} exige url`)
     this.#modelos = cfg.modelos.map((m) => m.trim()).filter(Boolean).slice(0, this.#preset.cadeia ? MODELOS_POR_CHAMADA : 1)
     this.#buscar = cfg.buscar ?? fetch
     this.#timeoutMs = cfg.timeoutMs ?? 45_000
@@ -92,18 +113,42 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
     ]
     const modelos = pedido.modelo?.trim() ? [pedido.modelo.trim()] : this.#modelos
     // Formato: json_schema → json_object → nenhum (cada 400 por formato desce um degrau).
-    let formato: 'json_schema' | 'json_object' | 'nenhum' = 'json_schema'
+    // ⚠️ Com ferramenta, o laço vai SEM formato (dois tempos, ver PRESETS); o formato só
+    //    entra na chamada final, sem ferramentas.
+    let formato: 'json_schema' | 'json_object' | 'nenhum' = tools.length ? 'nenhum' : 'json_schema'
+    // `as`: it changes inside `pedirFormato`, which control-flow narrowing does not see.
+    let fase = 'laco' as 'laco' | 'formatar'
+    // O texto que o modelo deu no laço, antes do pedido de formato: é o que se entrega
+    // se a chamada final falhar ou não trouxer estrutura (degrada em vez de derrubar o turno).
+    let textoDoLaco = ''
+    // O laço chegou ao teto de rodadas (vale para o rastro mesmo que a resposta saia na chamada de formato).
+    let bateuTeto = false
+    const pedirFormato = (texto: string): void => {
+      textoDoLaco = texto
+      if (texto) mensagens.push({ role: 'assistant', content: texto })
+      mensagens.push({ role: 'user', content: PEDIDO_DE_FORMATO })
+      fase = 'formatar'
+      formato = 'json_schema'
+    }
+    const falhar = (f: { motivo: MotivoFalhaLlm; detalhe?: string }, parouPor: RastroDoLaco['parouPor'] = 'fim'): ResultadoLaco => {
+      if (fase === 'formatar' && textoDoLaco) {
+        const saida = interpretarSaida(textoDoLaco)
+        if (saida) return { ok: true, saida, rastro: rastro('fim') }
+      }
+      return { ok: false, ...f, rastro: rastro(parouPor) }
+    }
 
     try {
       while (true) {
         rodadas += 1
         const ultima = rodadas >= pedido.limites.maxRodadas
+        const comFerramentas = tools.length > 0 && fase === 'laco'
         const corpo = {
           model: modelos[0],
           ...(this.#preset.cadeia && modelos.length > 1 ? { models: modelos, route: 'fallback' } : {}),
           max_tokens: pedido.limites.maxTokensSaida,
           messages: mensagens,
-          ...(tools.length ? { tools, tool_choice: ultima ? 'none' : 'auto' } : {}),
+          ...(comFerramentas ? { tools, tool_choice: ultima ? 'none' : 'auto' } : {}),
           ...(formato === 'json_schema' ? { response_format: { type: 'json_schema', json_schema: { name: 'resposta_do_agente', strict: true, schema: pedido.esquemaSaida } } }
             : formato === 'json_object' ? { response_format: { type: 'json_object' } } : {}),
         }
@@ -120,7 +165,13 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
             rodadas -= 1
             continue
           }
-          return { ok: false, ...mapearStatus(r.status, texto), rastro: rastro('fim') }
+          // O modelo errou o FIO da ferramenta (Groq: chamou uma "json" que não existe, ou a
+          // saída não parseou). Refazer igual repete o erro; pedir o JSON sem ferramentas resolve.
+          if (comFerramentas && r.status === 400 && chamadaDeFerramentaMalformada(texto)) {
+            pedirFormato('')
+            continue
+          }
+          return falhar(mapearStatus(r.status, texto))
         }
         const json = await r.json().catch(() => null) as RespostaFio | null
         if (json?.error) {
@@ -133,10 +184,10 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
           }
           // O OpenRouter repassa o status do fornecedor de trás em `error.code`: 403 lá é acesso negado aqui.
           const codigo = typeof json.error.code === 'number' ? json.error.code : null
-          if (codigo !== null && codigo >= 400) return { ok: false, ...mapearStatus(codigo, json.error.message ?? ''), rastro: rastro('fim') }
-          return { ok: false, motivo: 'indisponivel', detalhe: json.error.message ?? 'erro do fornecedor', rastro: rastro('fim') }
+          if (codigo !== null && codigo >= 400) return falhar(mapearStatus(codigo, json.error.message ?? ''))
+          return falhar({ motivo: 'indisponivel', detalhe: json.error.message ?? 'erro do fornecedor' })
         }
-        if (!json) return { ok: false, motivo: 'indisponivel', detalhe: 'corpo vazio', rastro: rastro('fim') }
+        if (!json) return falhar({ motivo: 'indisponivel', detalhe: 'corpo vazio' })
         modeloUsado = json.model ?? modeloUsado
         const u = json.usage
         if (u) {
@@ -145,12 +196,12 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
         }
         const escolha = json.choices?.[0]
         const msg = escolha?.message
-        if (!msg) return { ok: false, motivo: 'resposta_inesperada', detalhe: 'sem choices', rastro: rastro('fim') }
-        if (escolha.finish_reason === 'length') return { ok: false, motivo: 'resposta_inesperada', detalhe: 'estourou o teto de tokens de saída', rastro: rastro('max_tokens') }
-        if (escolha.finish_reason === 'content_filter') return { ok: false, motivo: 'conteudo_recusado', rastro: rastro('fim') }
+        if (!msg) return falhar({ motivo: 'resposta_inesperada', detalhe: 'sem choices' })
+        if (escolha.finish_reason === 'length') return falhar({ motivo: 'resposta_inesperada', detalhe: 'estourou o teto de tokens de saída' }, 'max_tokens')
+        if (escolha.finish_reason === 'content_filter') return falhar({ motivo: 'conteudo_recusado' })
 
         const chamadasFio = msg.tool_calls ?? []
-        if (chamadasFio.length > 0 && !ultima) {
+        if (comFerramentas && chamadasFio.length > 0 && !ultima) {
           mensagens.push({ role: 'assistant', content: msg.content ?? null, tool_calls: chamadasFio })
           for (const c of chamadasFio) {
             const t0 = Date.now()
@@ -163,13 +214,22 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
           continue
         }
         const texto = (msg.content ?? '').trim()
-        const saida = interpretarSaida(texto)
+        // Segundo tempo: o modelo parou de chamar ferramenta com texto fora do esquema.
+        if (fase === 'laco' && ultima) bateuTeto = true
+        if (fase === 'laco' && tools.length > 0 && !respostaEstruturada(texto)) {
+          pedirFormato(texto)
+          continue
+        }
+        // Na chamada final, se o JSON não veio, vale o texto do laço (o pedido de formato não acrescentou nada).
+        const saida = fase === 'formatar' && textoDoLaco && !respostaEstruturada(texto)
+          ? interpretarSaida(textoDoLaco)
+          : interpretarSaida(texto) ?? (textoDoLaco ? interpretarSaida(textoDoLaco) : null)
         if (!saida) return { ok: false, motivo: 'resposta_inesperada', detalhe: 'resposta vazia', rastro: rastro('fim') }
-        return { ok: true, saida, rastro: rastro(ultima ? 'max_rodadas' : 'fim') }
+        return { ok: true, saida, rastro: rastro(bateuTeto ? 'max_rodadas' : 'fim') }
       }
     } catch (e) {
       const detalhe = e instanceof Error ? e.message : String(e)
-      return { ok: false, motivo: 'indisponivel', detalhe: prazo.signal.aborted ? 'prazo do turno estourado' : detalhe, rastro: rastro(prazo.signal.aborted ? 'prazo' : 'fim') }
+      return falhar({ motivo: 'indisponivel', detalhe: prazo.signal.aborted ? 'prazo do turno estourado' : detalhe }, prazo.signal.aborted ? 'prazo' : 'fim')
     } finally {
       clearTimeout(timer)
     }
@@ -218,6 +278,26 @@ function recusouFormato(texto: string): boolean {
   //    requested parameters" quando nenhum fornecedor aceita o formato pedido — é degrau de formato,
   //    não modelo inexistente (sem isto o 404 bloquearia o modelo por 1 h à toa).
   return /response_format|json_schema|json_object|strict|structured|grammar|schema|propertyNames|unimplemented keys|requested parameters/i.test(texto)
+}
+
+/**
+ * O texto já é a resposta no esquema (objeto com `mensagens`, ou o `messages` que os
+ * gratuitos trocam)? Se não for, o segundo tempo pede o JSON.
+ */
+function respostaEstruturada(texto: string): boolean {
+  const c = extrairJson(texto.replace(/^```(?:json)?\s*|\s*```$/g, '').trim())
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return false
+  const o = c as Record<string, unknown>
+  const brutas = o['mensagens'] ?? o['messages'] ?? o['respostas']
+  return normalizarMensagens(Array.isArray(brutas) ? brutas : brutas !== undefined ? [brutas] : []).length > 0
+}
+
+/**
+ * 400 porque o modelo errou o fio da ferramenta, não porque o pedido estava errado.
+ * Lê o `error.code` do corpo (Groq: `tool_use_failed`, `output_parse_failed`).
+ */
+function chamadaDeFerramentaMalformada(texto: string): boolean {
+  return codigosDoErro(texto).some((c) => /^(tool_use_failed|output_parse_failed)$/.test(c))
 }
 
 /**

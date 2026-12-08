@@ -66,6 +66,7 @@ describe('Agrupar grátis / pago, mantendo a ordem da API em cada grupo', () => 
 
   it('provedor desconhecido (API mais nova) sai cru, conhecido sai com nome', () => {
     expect(rotuloProvedor('claude')).toBe('Anthropic')
+    expect(rotuloProvedor('cloudflare')).toBe('Cloudflare Workers AI')
     expect(rotuloProvedor('novo-fornecedor')).toBe('novo-fornecedor')
   })
 })

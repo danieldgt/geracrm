@@ -30,7 +30,7 @@ export { segredosDoAmbiente, semSegredos }
 
 const VARIAVEIS_DE_CHAVE: Readonly<Record<string, string>> = {
   claude: 'ANTHROPIC_API_KEY', openrouter: 'OPENROUTER_API_KEY', groq: 'GROQ_API_KEY', gemini: 'GEMINI_API_KEY',
-  cerebras: 'CEREBRAS_API_KEY', maritaca: 'MARITACA_API_KEY',
+  cerebras: 'CEREBRAS_API_KEY', maritaca: 'MARITACA_API_KEY', cloudflare: 'CLOUDFLARE_AI_TOKEN',
 }
 
 /** O provedor pedido (ou inferido pela chave presente, na mesma ordem da fábrica). */

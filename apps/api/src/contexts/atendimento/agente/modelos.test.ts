@@ -54,7 +54,7 @@ describe('O que o tenant vê', () => {
     const r = (await chamar(T, 'GET', '/v1/agente/modelos')).json() as { itens: { codigo: string; padrao: boolean; disponivel: boolean; motivoIndisponivel: string | null }[] }
     expect(r.itens.length).toBeGreaterThan(0)
     expect(r.itens.every((i) => i.padrao)).toBe(true)
-    const groq = r.itens.find((i) => i.codigo === 'groq-llama-3-3-70b')!
+    const groq = r.itens.find((i) => i.codigo === 'groq-gpt-oss-120b')!
     expect(groq.disponivel).toBe(false)
     expect(groq.motivoIndisponivel).toContain('GROQ_API_KEY')
   })
@@ -83,22 +83,22 @@ describe('Staff libera por cliente', () => {
 
 describe('A tela do agente só aceita modelo permitido e disponível', () => {
   it('não permitido → 422; permitido sem chave → 422 com o nome da variável; com chave → grava o código', async () => {
-    await chamar(T, 'PUT', `/v1/plataforma/clientes/${T}/modelos`, { codigos: ['groq-llama-3-3-70b'] }, true)
+    await chamar(T, 'PUT', `/v1/plataforma/clientes/${T}/modelos`, { codigos: ['groq-gpt-oss-120b'] }, true)
     const np = await chamar(T, 'PUT', `/v1/canais/${CANAL}/agente`, { modo: 'sombra', modelo: 'claude-opus-5-5' })
     expect(np.statusCode).toBe(422)
     expect((np.json() as { erro: string }).erro).toBe('agente.modelo_nao_permitido')
-    const semChave = await chamar(T, 'PUT', `/v1/canais/${CANAL}/agente`, { modo: 'sombra', modelo: 'groq-llama-3-3-70b' })
+    const semChave = await chamar(T, 'PUT', `/v1/canais/${CANAL}/agente`, { modo: 'sombra', modelo: 'groq-gpt-oss-120b' })
     expect(semChave.statusCode).toBe(422)
     expect((semChave.json() as { erro: string; mensagem: string }).mensagem).toContain('GROQ_API_KEY')
     process.env.GROQ_API_KEY = 'chave-de-teste'
     try {
-      const ok = await chamar(T, 'PUT', `/v1/canais/${CANAL}/agente`, { modo: 'sombra', modelo: 'groq-llama-3-3-70b' })
+      const ok = await chamar(T, 'PUT', `/v1/canais/${CANAL}/agente`, { modo: 'sombra', modelo: 'groq-gpt-oss-120b' })
       expect(ok.statusCode, ok.body).toBe(200)
       const g = (await chamar(T, 'GET', `/v1/canais/${CANAL}/agente`)).json() as { modelo: string }
-      expect(g.modelo).toBe('groq-llama-3-3-70b')
+      expect(g.modelo).toBe('groq-gpt-oss-120b')
       // O turno resolve o código para {provedor, modelo} e monta o adaptador do Groq.
-      const resolvido = await comTenantServico(T, (tx) => resolverModelo(tx, 'groq-llama-3-3-70b'))
-      expect(resolvido).toMatchObject({ provedor: 'groq', modelo: 'llama-3.3-70b-versatile' })
+      const resolvido = await comTenantServico(T, (tx) => resolverModelo(tx, 'groq-gpt-oss-120b'))
+      expect(resolvido).toMatchObject({ provedor: 'groq', modelo: 'openai/gpt-oss-120b' })
       expect(criarLlmDoCatalogo(resolvido!).nome).toBe('groq')
     } finally {
       delete process.env.GROQ_API_KEY
@@ -111,5 +111,36 @@ describe('A tela do agente só aceita modelo permitido e disponível', () => {
     expect(chaveQueFalta('claude', {})).toBe('ANTHROPIC_API_KEY')
     expect(chaveQueFalta('maritaca', {})).toBe('MARITACA_API_KEY')
     expect(chaveQueFalta('cerebras', { CEREBRAS_API_KEY: 'k' })).toBeNull()
+    expect(chaveQueFalta('cloudflare', {})).toBe('CLOUDFLARE_AI_TOKEN')
+    expect(chaveQueFalta('cloudflare', { CLOUDFLARE_AI_TOKEN: 't' })).toBe('CLOUDFLARE_ACCOUNT_ID')
+    expect(chaveQueFalta('cloudflare', { CLOUDFLARE_AI_TOKEN: 't', CLOUDFLARE_ACCOUNT_ID: 'c' })).toBeNull()
+  })
+})
+
+describe('Catálogo revisado em 2026-12-08 (0148)', () => {
+  it('não oferece os modelos que o fornecedor desligou e traz os gratuitos testados, fora do padrão', async () => {
+    const cat = (await chamar(T, 'GET', `/v1/plataforma/clientes/${T}/modelos`, undefined, true)).json() as { itens: { codigo: string; provedor: string; padrao: boolean }[] }
+    const codigos = cat.itens.map((i) => i.codigo)
+    for (const desligado of ['groq-llama-3-3-70b', 'groq-llama-3-1-8b', 'cerebras-llama-3-3-70b', 'gemini-2-5-flash', 'openrouter-qwen3-coder-free']) {
+      expect(codigos).not.toContain(desligado)
+    }
+    expect(cat.itens.find((i) => i.codigo === 'openrouter-nemotron-3-5-super')).toMatchObject({ provedor: 'openrouter', padrao: false })
+    // ⚠️ Fora do padrão: a versão anterior não conhece `cloudflare` e quebraria ao montar a lista.
+    expect(cat.itens.find((i) => i.codigo === 'cloudflare-glm-4-7-flash')).toMatchObject({ provedor: 'cloudflare', padrao: false })
+  })
+
+  it('número que tinha escolhido um modelo desligado cai no IA_MODELO do ambiente (resolve null)', async () => {
+    expect(await comTenantServico(T, (tx) => resolverModelo(tx, 'groq-llama-3-3-70b'))).toBeNull()
+  })
+
+  it('modelo da Cloudflare liberado pelo staff resolve para o adaptador do Workers AI', async () => {
+    await chamar(T, 'PUT', `/v1/plataforma/clientes/${T}/modelos`, { codigos: ['cloudflare-glm-4-7-flash'] }, true)
+    try {
+      const r = await comTenantServico(T, (tx) => resolverModelo(tx, 'cloudflare-glm-4-7-flash'))
+      expect(r).toMatchObject({ provedor: 'cloudflare', modelo: '@cf/zai-org/glm-4.7-flash' })
+      expect(criarLlmDoCatalogo(r!, { CLOUDFLARE_AI_TOKEN: 't', CLOUDFLARE_ACCOUNT_ID: 'c' }).nome).toBe('cloudflare')
+    } finally {
+      await chamar(T, 'PUT', `/v1/plataforma/clientes/${T}/modelos`, { codigos: [] }, true)
+    }
   })
 })

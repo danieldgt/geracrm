@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { LlmOpenRouterFerramentas, interpretarSaida } from './openrouter-ferramentas.js'
+import { LlmOpenRouterFerramentas, interpretarSaida, urlCloudflare } from './openrouter-ferramentas.js'
 import { paraMensagens } from './claude-ferramentas.js'
 import { faltaParaLlmFerramentas, llmFerramentasDoAmbiente } from './fabrica-ferramentas.js'
 import type { PedidoDeLaco } from './porta-llm.js'
@@ -13,6 +13,9 @@ const pedidoBase = (executar: PedidoDeLaco['executar']): PedidoDeLaco => ({
   esquemaSaida: { type: 'object', properties: { mensagens: { type: 'array' }, confianca: { type: 'number' } }, required: ['mensagens', 'confianca'] },
   limites: { maxRodadas: 4, maxTokensSaida: 800, prazoMs: 5000 },
 })
+
+/** Pedido sem ferramentas (juiz, extração): o JSON vai desde a 1ª chamada. */
+const semFerramentas = (executar: PedidoDeLaco['executar']): PedidoDeLaco => ({ ...pedidoBase(executar), ferramentas: [] })
 
 function fetchDeRespostas(respostas: unknown[], capturar: Record<string, unknown>[] = []): typeof fetch {
   let i = 0
@@ -40,9 +43,11 @@ describe('OpenRouter com ferramentas', () => {
     expect(r.rastro.chamadas[0]).toMatchObject({ nome: 'catalogo_buscar', entrada: { consulta: 'camiseta' } })
     expect(r.rastro.uso).toEqual({ entrada: 250, saida: 30, cacheLeitura: 50, cacheEscrita: 0 })
     expect(r.rastro.rodadas).toBe(2)
-    // O fio: models (cadeia), response_format json_schema, tools strict, operador como system.
+    // O fio: models (cadeia), tools strict, operador como system — e SEM response_format enquanto
+    // há ferramenta (ver "dois tempos" abaixo). JSON já estruturado não gasta chamada extra.
+    expect(corpos).toHaveLength(2)
     expect(corpos[0]).toMatchObject({ model: 'a/x', models: ['a/x', 'b/y'], route: 'fallback' })
-    expect((corpos[0]!['response_format'] as { type: string }).type).toBe('json_schema')
+    expect(corpos[0]!['response_format']).toBeUndefined()
     expect((corpos[0]!['tools'] as { function: { strict: boolean } }[])[0]!.function.strict).toBe(true)
     const msgs = corpos[0]!['messages'] as { role: string; content: string }[]
     expect(msgs[0]!.role).toBe('system')
@@ -61,11 +66,13 @@ describe('OpenRouter com ferramentas', () => {
     }
   })
 
-  it('resposta que não é JSON vira UMA mensagem com confiança baixa (modelo gratuito que ignorou o formato)', async () => {
+  it('resposta que não é JSON (e o pedido de formato também não) vira UMA mensagem com confiança baixa', async () => {
     const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], buscar: fetchDeRespostas([
       { choices: [{ finish_reason: 'stop', message: { content: 'Olá! Temos sim.' } }] },
+      { choices: [{ finish_reason: 'stop', message: { content: 'Olá! Temos sim, viu?' } }] },
     ]) })
     const r = await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))
+    // Fica o texto que o modelo deu no laço — o pedido de formato não acrescentou estrutura.
     expect(r).toMatchObject({ ok: true, saida: { mensagens: ['Olá! Temos sim.'], confianca: 0.6 } })
   })
 
@@ -110,7 +117,7 @@ describe('OpenRouter — modelos gratuitos que não seguem o formato', () => {
       { error: { message: 'Upstream error from Nvidia: ValueError: Grammar error: Unimplemented keys: ["propertyNames"]', code: 502 } },
       { choices: [{ finish_reason: 'stop', message: { content: '{"mensagens":["Temos camisas sim"],"confianca":0.8,"slots":{}}' } }] },
     ], corpos) })
-    const r = await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))
+    const r = await llm.rodar(semFerramentas(async () => ({ ok: true, saida: {} })))
     expect(r.ok).toBe(true)
     if (r.ok) {
       expect(r.saida).toMatchObject({ mensagens: ['Temos camisas sim'], confianca: 0.8 })
@@ -127,7 +134,7 @@ describe('OpenRouter — modelos gratuitos que não seguem o formato', () => {
       new Response('{"error":{"message":"response_format not supported by this model"}}', { status: 400 }),
       { choices: [{ finish_reason: 'stop', message: { content: 'Olá, posso ajudar?' } }] },
     ], corpos) })
-    const r = await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))
+    const r = await llm.rodar(semFerramentas(async () => ({ ok: true, saida: {} })))
     expect(r.ok).toBe(true)
     if (r.ok) {
       expect(r.saida).toEqual({ mensagens: ['Olá, posso ajudar?'], confianca: 0.6 })
@@ -148,13 +155,129 @@ describe('OpenRouter — modelos gratuitos que não seguem o formato', () => {
       urls.push(String(url)); corpos.push(JSON.parse(String(init?.body)))
       return new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '{"mensagens":["ok"],"confianca":0.9}' } }] }), { status: 200 })
     }) as unknown as typeof fetch
-    const llm = new LlmOpenRouterFerramentas({ preset: 'groq', apiKey: 'k', modelos: ['llama-3.3-70b-versatile', 'outro'], buscar })
+    const llm = new LlmOpenRouterFerramentas({ preset: 'groq', apiKey: 'k', modelos: ['openai/gpt-oss-120b', 'outro'], buscar })
     expect(llm.nome).toBe('groq')
     const r = await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))
     expect(r.ok).toBe(true)
     expect(urls[0]).toContain('api.groq.com')
     expect(corpos[0]!['models']).toBeUndefined()
     expect((corpos[0]!['tools'] as { function: { strict?: boolean } }[])[0]!.function.strict).toBeUndefined()
+  })
+
+  it('preset cloudflare: URL da conta do Workers AI, sem cadeia models e sem strict', async () => {
+    const urls: string[] = []
+    const corpos: Record<string, unknown>[] = []
+    const buscar = (async (url: unknown, init?: RequestInit) => {
+      urls.push(String(url)); corpos.push(JSON.parse(String(init?.body)))
+      return new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '{"mensagens":["ok"],"confianca":0.9}' } }] }), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmOpenRouterFerramentas({ preset: 'cloudflare', url: urlCloudflare('conta 1'), apiKey: 'k', modelos: ['@cf/zai-org/glm-4.7-flash', 'outro'], buscar })
+    expect(llm.nome).toBe('cloudflare')
+    expect((await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).ok).toBe(true)
+    expect(urls[0]).toBe('https://api.cloudflare.com/client/v4/accounts/conta%201/ai/v1/chat/completions')
+    expect(corpos[0]).toMatchObject({ model: '@cf/zai-org/glm-4.7-flash' })
+    expect(corpos[0]!['models']).toBeUndefined()
+    expect((corpos[0]!['tools'] as { function: { strict?: boolean } }[])[0]!.function.strict).toBeUndefined()
+  })
+
+  it('preset cloudflare sem URL é erro de montagem, não chamada para lugar nenhum', () => {
+    expect(() => new LlmOpenRouterFerramentas({ preset: 'cloudflare', apiKey: 'k', modelos: ['m'] })).toThrow(/url/)
+  })
+})
+
+/**
+ * ⚠️ Medido em 2026-12-08 (docs/estudo-modelos-llm.md §0): com ferramentas E `json_schema` strict
+ * na MESMA chamada, os gratuitos do OpenRouter respondem o JSON na hora ("vou verificar para você")
+ * e nunca chamam ferramenta — 0/3 no Nemotron de produção. Em dois tempos, o mesmo modelo acertou 3/3.
+ */
+describe('Dois tempos: ferramentas primeiro, JSON depois', () => {
+  const chamada = { id: 'c1', type: 'function', function: { name: 'catalogo_buscar', arguments: '{"consulta":"camiseta"}' } }
+  const ferramenta = { choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [chamada] } }] }
+  const texto = (t: string) => ({ choices: [{ finish_reason: 'stop', message: { content: t } }] })
+
+  it('dado pedido com ferramentas, quando sai a 1ª chamada, então vai sem response_format', async () => {
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], buscar: fetchDeRespostas([
+      ferramenta, texto('{"mensagens":["Temos!"],"confianca":0.9}'),
+    ], corpos) })
+    expect((await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).ok).toBe(true)
+    expect(corpos.map((c) => c['response_format'])).toEqual([undefined, undefined])
+    expect(corpos.every((c) => Array.isArray(c['tools']))).toBe(true)
+  })
+
+  it('dado texto cru depois das ferramentas, quando o modelo para, então pede o JSON numa chamada sem ferramentas', async () => {
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], buscar: fetchDeRespostas([
+      ferramenta,
+      { usage: { prompt_tokens: 10, completion_tokens: 5 }, ...texto('Temos sim! A camiseta sai por R$ 39,90.') },
+      { usage: { prompt_tokens: 20, completion_tokens: 7 }, ...texto('{"mensagens":["Temos sim!","A camiseta sai por R$ 39,90."],"confianca":0.9}') },
+    ], corpos) })
+    const r = await llm.rodar(pedidoBase(async () => ({ ok: true, saida: { itens: [] } })))
+    expect(r).toMatchObject({ ok: true, saida: { mensagens: ['Temos sim!', 'A camiseta sai por R$ 39,90.'], confianca: 0.9 } })
+    expect(corpos).toHaveLength(3)
+    const final = corpos[2]!
+    expect(final['tools']).toBeUndefined()
+    expect(final['tool_choice']).toBeUndefined()
+    expect((final['response_format'] as { type: string }).type).toBe('json_schema')
+    // A conversa segue inteira: resultado da ferramenta, o texto do modelo e o pedido de formato.
+    const msgs = final['messages'] as { role: string; content: string | null }[]
+    expect(msgs.some((m) => m.role === 'tool')).toBe(true)
+    expect(msgs.at(-2)).toEqual({ role: 'assistant', content: 'Temos sim! A camiseta sai por R$ 39,90.' })
+    expect(msgs.at(-1)!.content).toContain('JSON')
+    if (r.ok) {
+      expect(r.rastro.rodadas).toBe(3)
+      expect(r.rastro.uso.entrada).toBe(30)
+      expect(r.rastro.chamadas).toHaveLength(1)
+    }
+  })
+
+  it('dado o pedido de formato recusando json_schema, então desce para json_object sem perder o turno', async () => {
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ preset: 'groq', apiKey: 'k', modelos: ['openai/gpt-oss-120b'], buscar: fetchDeRespostas([
+      texto('Bom dia! Já verifico.'),
+      new Response('{"error":{"message":"invalid JSON schema for response_format: /required must include every key"}}', { status: 400 }),
+      texto('{"mensagens":["Bom dia! Já verifico."],"confianca":0.8}'),
+    ], corpos) })
+    const r = await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))
+    expect(r).toMatchObject({ ok: true, saida: { mensagens: ['Bom dia! Já verifico.'], confianca: 0.8 } })
+    expect((corpos[1]!['response_format'] as { type: string }).type).toBe('json_schema')
+    expect((corpos[2]!['response_format'] as { type: string }).type).toBe('json_object')
+  })
+
+  it('dado tool_use_failed do Groq (o modelo chamou uma ferramenta "json" que não existe), então pede o JSON sem ferramentas', async () => {
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ preset: 'groq', apiKey: 'k', modelos: ['openai/gpt-oss-120b'], buscar: fetchDeRespostas([
+      ferramenta,
+      new Response(JSON.stringify({ error: { message: "Tool call validation failed: attempted to call tool 'json' which was not in request.tools", type: 'invalid_request_error', code: 'tool_use_failed' } }), { status: 400 }),
+      texto('{"mensagens":["Temos a camiseta."],"confianca":0.85}'),
+    ], corpos) })
+    const r = await llm.rodar(pedidoBase(async () => ({ ok: true, saida: { itens: [] } })))
+    expect(r).toMatchObject({ ok: true, saida: { mensagens: ['Temos a camiseta.'], confianca: 0.85 } })
+    expect(corpos[2]!['tools']).toBeUndefined()
+    if (r.ok) expect(r.rastro.chamadas).toHaveLength(1)
+  })
+
+  it('dado 400 que não é de ferramenta nem de formato, então continua falhando como requisição inválida', async () => {
+    const llm = new LlmOpenRouterFerramentas({ preset: 'groq', apiKey: 'k', modelos: ['m'], buscar: fetchDeRespostas([
+      new Response(JSON.stringify({ error: { message: 'context too long', code: 'context_length_exceeded' } }), { status: 400 }),
+    ]) })
+    expect(await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).toMatchObject({ ok: false, motivo: 'requisicao_invalida' })
+  })
+
+  it('dado o pedido de formato fora do ar (503), então entrega o texto que já tinha em vez de derrubar o turno', async () => {
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], buscar: fetchDeRespostas([
+      ferramenta, texto('Temos sim, em três cores.'), new Response('fora', { status: 503 }),
+    ]) })
+    const r = await llm.rodar(pedidoBase(async () => ({ ok: true, saida: { itens: [] } })))
+    expect(r).toMatchObject({ ok: true, saida: { mensagens: ['Temos sim, em três cores.'], confianca: 0.6 } })
+  })
+
+  it('dado tool_use_failed e o pedido de formato também fora do ar, então falha com o motivo do fornecedor (não há texto para entregar)', async () => {
+    const llm = new LlmOpenRouterFerramentas({ preset: 'groq', apiKey: 'k', modelos: ['m'], buscar: fetchDeRespostas([
+      new Response(JSON.stringify({ error: { message: 'Parsing failed', code: 'output_parse_failed' } }), { status: 400 }),
+      new Response('fora', { status: 503 }),
+    ]) })
+    expect(await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).toMatchObject({ ok: false, motivo: 'indisponivel' })
   })
 })
 
@@ -185,5 +308,13 @@ describe('Fábrica', () => {
     expect(faltaParaLlmFerramentas({ IA_PROVEDOR: 'groq' })).toEqual(['GROQ_API_KEY'])
     expect(llmFerramentasDoAmbiente({ IA_PROVEDOR: 'groq', GROQ_API_KEY: 'k' }).nome).toBe('groq')
     expect(llmFerramentasDoAmbiente({ IA_PROVEDOR: 'gemini', GEMINI_API_KEY: 'k' }).nome).toBe('gemini')
+  })
+
+  it('cloudflare exige o token E a conta; com os dois, monta o adaptador na URL da conta', async () => {
+    expect(faltaParaLlmFerramentas({ IA_PROVEDOR: 'cloudflare' })).toEqual(['CLOUDFLARE_AI_TOKEN'])
+    expect(faltaParaLlmFerramentas({ IA_PROVEDOR: 'cloudflare', CLOUDFLARE_AI_TOKEN: 't' })).toEqual(['CLOUDFLARE_ACCOUNT_ID'])
+    const env = { IA_PROVEDOR: 'cloudflare', CLOUDFLARE_AI_TOKEN: 't', CLOUDFLARE_ACCOUNT_ID: 'conta' }
+    expect(faltaParaLlmFerramentas(env)).toEqual([])
+    expect(llmFerramentasDoAmbiente(env).nome).toBe('cloudflare')
   })
 })

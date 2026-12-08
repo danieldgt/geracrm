@@ -1,5 +1,5 @@
 import { LlmClaudeFerramentas, MODELO_PADRAO as MODELO_PADRAO_CLAUDE } from './claude-ferramentas.js'
-import { LlmOpenRouterFerramentas } from './openrouter-ferramentas.js'
+import { LlmOpenRouterFerramentas, urlCloudflare } from './openrouter-ferramentas.js'
 import { LlmSimulado } from './llm-simulado.js'
 import { LlmFerramentasNaoImplementado, type PortaLlmFerramentas } from './porta-llm.js'
 import { RoteadorLlm, type LadoLlm } from './llm-reserva.js'
@@ -9,13 +9,14 @@ import { JANELA_RESERVA_PADRAO_MS } from './llm-estado.js'
  * Fábrica do modelo COM FERRAMENTAS a partir do ambiente (a chave é NOSSA, uma
  * só, em variável de ambiente — nunca por tenant).
  *
- *   IA_PROVEDOR = claude | openrouter | groq | gemini | simulado   (sem ele: a chave que existir, Claude primeiro)
+ *   IA_PROVEDOR = claude | openrouter | groq | gemini | cloudflare | simulado   (sem ele: a chave que existir, Claude primeiro)
  *   ANTHROPIC_API_KEY · OPENROUTER_API_KEY · GROQ_API_KEY · GEMINI_API_KEY
+ *   CLOUDFLARE_AI_TOKEN + CLOUDFLARE_ACCOUNT_ID (Workers AI; os mesmos dos embeddings)
  *   IA_MODELO (lista separada por vírgula no OpenRouter; um modelo nos demais)
  *   IA_URL (opcional: outro endpoint OpenAI-compatível) · IA_TIMEOUT_MS (1 000–120 000)
  *
  * RESERVA DE PROVEDOR (ADR-030) — opcional, mas pré-requisito de produção:
- *   IA_RESERVA_PROVEDOR = claude | openrouter | groq | gemini | cerebras | maritaca
+ *   IA_RESERVA_PROVEDOR = claude | openrouter | groq | gemini | cerebras | maritaca | cloudflare
  *   IA_RESERVA_MODELO   (padrão do fornecedor; obrigatório no openrouter)
  *   IA_RESERVA_JANELA_MIN = 30   (1–1440: quanto tempo a reserva fica ligada)
  * Todo modelo real sai embrulhado no `RoteadorLlm` (`llm-reserva.ts`): 403/404
@@ -23,10 +24,10 @@ import { JANELA_RESERVA_PADRAO_MS } from './llm-estado.js'
  * ligam a reserva. ⚠️ A chave da reserva precisa estar no ambiente MESMO sem
  * usar — ela só é lida no dia em que o principal cair.
  *
- * ⚠️ Sem orçamento para a Anthropic, a melhor opção GRATUITA com ferramentas é
- *    o Groq (llama-3.3-70b-versatile: 1 000 pedidos/dia sem cartão). No
- *    OpenRouter, use `openrouter/free` (o roteador filtra quem aceita
- *    ferramentas e saída estruturada) ou um modelo que declare tool calling.
+ * ⚠️ Gratuitos que passaram no teste de 2026-12-08 (docs/estudo-modelos-llm.md §0):
+ *    OpenRouter `nvidia/nemotron-3.5-super-vl:free` (principal) e Cloudflare
+ *    `@cf/zai-org/glm-4.7-flash` (reserva). O Groq desligou o Llama 3.3 70B em
+ *    16/08/2026, e o GPT-OSS de lá só aguenta 8 mil tokens/min por chave.
  *
  * ⚠️ `simulado` é um vendedor de regras para teste e demonstração — recusado em
  * produção. ⚠️ OpenRouter é reserva de DISPONIBILIDADE, não de custo (ADR-023).
@@ -34,17 +35,32 @@ import { JANELA_RESERVA_PADRAO_MS } from './llm-estado.js'
 /** Chave e modelo padrão de cada fornecedor OpenAI-compatível. */
 const COMPAT = {
   openrouter: { chave: 'OPENROUTER_API_KEY', modeloPadrao: null },
-  groq: { chave: 'GROQ_API_KEY', modeloPadrao: 'llama-3.3-70b-versatile' },
+  groq: { chave: 'GROQ_API_KEY', modeloPadrao: 'openai/gpt-oss-120b' },
   gemini: { chave: 'GEMINI_API_KEY', modeloPadrao: 'gemini-2.5-flash' },
   cerebras: { chave: 'CEREBRAS_API_KEY', modeloPadrao: 'llama-3.3-70b' },
   maritaca: { chave: 'MARITACA_API_KEY', modeloPadrao: 'sabia-3.1' },
+  cloudflare: { chave: 'CLOUDFLARE_AI_TOKEN', modeloPadrao: '@cf/zai-org/glm-4.7-flash' },
 } as const
+/** Fornecedores com UM modelo por chamada (sem a cadeia `models` do OpenRouter). */
+type ProvedorDeUmModelo = Exclude<keyof typeof COMPAT, 'openrouter'>
+function ehDeUmModelo(p: string | undefined): p is ProvedorDeUmModelo {
+  return !!p && p !== 'openrouter' && Object.hasOwn(COMPAT, p)
+}
+/** O Workers AI precisa da conta, além do token: a URL leva o id dela. */
+const CONTA_CLOUDFLARE = 'CLOUDFLARE_ACCOUNT_ID'
 export type ProvedorLlm = 'claude' | keyof typeof COMPAT
 
 /** A variável de ambiente que falta para um fornecedor — ou null se está pronto. */
 export function chaveQueFalta(provedor: ProvedorLlm, env: NodeJS.ProcessEnv = process.env): string | null {
   const nome = provedor === 'claude' ? 'ANTHROPIC_API_KEY' : COMPAT[provedor].chave
-  return env[nome]?.trim() ? null : nome
+  if (!env[nome]?.trim()) return nome
+  if (provedor === 'cloudflare' && !env[CONTA_CLOUDFLARE]?.trim()) return CONTA_CLOUDFLARE
+  return null
+}
+
+/** URL do fornecedor quando ela depende do ambiente (Cloudflare); senão a do preset. */
+function urlDoFornecedor(provedor: ProvedorDeUmModelo, env: NodeJS.ProcessEnv): string | undefined {
+  return provedor === 'cloudflare' ? urlCloudflare(env[CONTA_CLOUDFLARE]!.trim()) : undefined
 }
 
 /**
@@ -72,7 +88,8 @@ function adaptadorDoCatalogo(entrada: { provedor: ProvedorLlm; modelo: string },
   const timeoutMs = timeoutDoAmbiente(env)
   if (entrada.provedor === 'claude') return new LlmClaudeFerramentas({ apiKey: env.ANTHROPIC_API_KEY!.trim(), modelo: entrada.modelo })
   const c = COMPAT[entrada.provedor]
-  return new LlmOpenRouterFerramentas({ preset: entrada.provedor, apiKey: env[c.chave]!.trim(), modelos: [entrada.modelo], timeoutMs })
+  const url = ehDeUmModelo(entrada.provedor) ? urlDoFornecedor(entrada.provedor, env) : undefined
+  return new LlmOpenRouterFerramentas({ preset: entrada.provedor, apiKey: env[c.chave]!.trim(), modelos: [entrada.modelo], timeoutMs, url })
 }
 
 function timeoutDoAmbiente(env: NodeJS.ProcessEnv): number | undefined {
@@ -124,7 +141,7 @@ export function janelaDaReservaMs(env: NodeJS.ProcessEnv = process.env): number 
 function modeloDoAmbiente(env: NodeJS.ProcessEnv): string {
   const pedido = env.IA_PROVEDOR?.trim()
   const primeiro = env.IA_MODELO?.split(',')[0]?.trim()
-  if (pedido === 'groq' || pedido === 'gemini' || pedido === 'cerebras' || pedido === 'maritaca') return primeiro || COMPAT[pedido].modeloPadrao
+  if (ehDeUmModelo(pedido)) return primeiro || COMPAT[pedido].modeloPadrao
   if (pedido === 'openrouter' || (!pedido && !env.ANTHROPIC_API_KEY?.trim())) return env.IA_MODELO?.trim() ?? ''
   return primeiro || MODELO_PADRAO_CLAUDE
 }
@@ -138,8 +155,9 @@ function padraoDoAmbiente(env: NodeJS.ProcessEnv): LadoLlm | null {
 export function faltaParaLlmFerramentas(env: NodeJS.ProcessEnv = process.env): readonly string[] {
   const pedido = env.IA_PROVEDOR?.trim()
   if (pedido === 'simulado') return env.NODE_ENV === 'production' ? ['IA_PROVEDOR=simulado não é permitido em produção'] : []
-  if (pedido === 'groq' || pedido === 'gemini' || pedido === 'cerebras' || pedido === 'maritaca') {
-    return env[COMPAT[pedido].chave]?.trim() ? [] : [COMPAT[pedido].chave]
+  if (ehDeUmModelo(pedido)) {
+    const falta = chaveQueFalta(pedido, env)
+    return falta ? [falta] : []
   }
   if (pedido === 'openrouter' || (!pedido && !env.ANTHROPIC_API_KEY?.trim() && env.OPENROUTER_API_KEY?.trim())) {
     const falta: string[] = []
@@ -168,11 +186,11 @@ function adaptadorDoAmbiente(env: NodeJS.ProcessEnv): PortaLlmFerramentas {
   const pedido = env.IA_PROVEDOR?.trim()
   const timeoutMs = timeoutDoAmbiente(env)
   if (pedido === 'simulado') return new LlmSimulado()
-  if (pedido === 'groq' || pedido === 'gemini' || pedido === 'cerebras' || pedido === 'maritaca') {
+  if (ehDeUmModelo(pedido)) {
     const c = COMPAT[pedido]
     return new LlmOpenRouterFerramentas({
       preset: pedido, apiKey: env[c.chave]!.trim(), timeoutMs,
-      modelos: [env.IA_MODELO?.split(',')[0]?.trim() || c.modeloPadrao], url: env.IA_URL?.trim() || undefined,
+      modelos: [env.IA_MODELO?.split(',')[0]?.trim() || c.modeloPadrao], url: env.IA_URL?.trim() || urlDoFornecedor(pedido, env),
     })
   }
   if (pedido === 'openrouter' || (!pedido && !env.ANTHROPIC_API_KEY?.trim())) {
