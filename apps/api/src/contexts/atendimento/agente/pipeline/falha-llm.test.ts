@@ -38,7 +38,8 @@ const erroAnthropic = (status: number, tipo: string, mensagem: string) =>
   Anthropic.APIError.generate(status, { type: 'error', error: { type: tipo, message: mensagem } }, mensagem, new Headers())
 
 function compatQueResponde(preset: PresetCompat, resposta: Response): LlmOpenRouterFerramentas {
-  return new LlmOpenRouterFerramentas({ preset, apiKey: 'k', modelos: ['m'], buscar: (async () => resposta) as unknown as typeof fetch })
+  // Uma cópia por chamada: a falha passageira é repetida uma vez e a repetição lê o corpo de novo.
+  return new LlmOpenRouterFerramentas({ preset, apiKey: 'k', modelos: ['m'], esperaRepeticaoMs: 0, buscar: (async () => resposta.clone()) as unknown as typeof fetch })
 }
 const corpoErro = (code: string) => JSON.stringify({ error: { code, message: 'x' } })
 

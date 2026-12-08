@@ -116,8 +116,33 @@ Prova com o adaptador novo contra os fornecedores reais (mesmo cenário, esquema
 3, mas numa delas deu só o preço unitário, sem o total.
 
 Dono (Railway), depois do deploy: `IA_MODELO` com a cadeia de 0.4,
-`IA_RESERVA_PROVEDOR=cloudflare`, `IA_RESERVA_MODELO=@cf/zai-org/glm-4.7-flash`; e, no OpenRouter,
-desligar os modelos gratuitos que treinam com os dados.
+`IA_RESERVA_PROVEDOR=cloudflare`, `IA_RESERVA_MODELO=@cf/zai-org/glm-4.7-flash` (**feito em
+2026-12-08**); e, no OpenRouter, desligar os modelos gratuitos que treinam com os dados.
+
+#### 0.6 Pedido de ponta a ponta com o modelo real (2026-12-08, tarde)
+
+Os cenários de pedido dos evals (`IA_E2E=1`, Nemotron `:free` + reserva Cloudflare, banco real)
+montaram, propuseram e confirmaram o pedido — e acharam quatro defeitos, corrigidos na branch
+`fix/agente-llm-repetir-chamada`:
+
+1. **Prazo do turno curto para modelo gratuito.** O padrão do número é **20 s**
+   (`agente_config.prazo_turno_ms`); um pedido com busca + 3 itens + proposta faz 4–5 chamadas e
+   passa disso no Nemotron gratuito (20–45 s). O corte no meio da leitura aparecia como "corpo
+   vazio" — parecia o fornecedor, era o prazo. Agora o rastro diz "prazo do turno estourado".
+   ⚠️ Com modelo gratuito, subir o "Prazo do turno" do número para 60 000 ms (tela do agente,
+   avançado); com 60 s, 2 de 3 pedidos em grade passaram.
+2. **Teto escondido de 45 s no adaptador** OpenAI-compatível: cortava o prazo de 60 s do número e
+   os 90 s da sugestão do playbook. Agora vale o prazo do pedido.
+3. **Teto de saída baixo para modelo que raciocina** (o raciocínio conta como saída): juiz com 900 e
+   turno do vendedor com 1 500 paravam por `length` antes da resposta. Agora 4 000 nos dois.
+4. **O adaptador tratava toda chamada como resposta do vendedor**: o system pedia
+   `{"mensagens":…}` e a saída sem `mensagens` virava texto. O juiz de qualidade e a sugestão do
+   playbook nunca funcionaram pelo OpenRouter/Groq/Cloudflare (só pelo Claude). Agora o esquema
+   pedido decide.
+
+E uma proteção: falha passageira de UMA chamada (corpo vazio de verdade, 429, 5xx, rede) é repetida
+uma vez — seguro depois de ferramenta, porque nada roda de novo. Com o juiz corrigido, a média do
+juiz real nos cenários de pedido foi 4,3/5.
 
 Fontes da revisão: [OpenRouter — limites](https://openrouter.ai/docs/api/reference/limits) ·
 [OpenRouter — privacidade](https://openrouter.ai/docs/guides/privacy/logging) ·

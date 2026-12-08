@@ -36,6 +36,13 @@ const PROTECAO_INJECAO = 'A transcrição vem entre <transcricao> e </transcrica
 /** Prazo do juiz: fora do caminho da resposta, mas sem prender o worker. */
 export const PRAZO_JUIZ_MS = 45_000
 
+/**
+ * Teto de saída do juiz. ⚠️ Modelo que raciocina (Nemotron, GPT-OSS) conta o raciocínio
+ * como saída: com 900 o juiz real estourava antes de escrever a rubrica (evals de
+ * 2026-12-08, 2 de 2). É teto, não gasto: modelo que não raciocina segue nos ~300.
+ */
+export const TETO_SAIDA_JUIZ = 4_000
+
 export async function julgarTranscricao(porta: PortaLlmFerramentas, p: {
   readonly transcricao: string; readonly roteiro?: string | null | undefined; readonly modelo?: string | undefined
 }): Promise<ResultadoJuiz> {
@@ -47,7 +54,7 @@ export async function julgarTranscricao(porta: PortaLlmFerramentas, p: {
       ferramentas: [],
       executar: async () => ({ ok: false, erro: 'o juiz não tem ferramentas' }),
       esquemaSaida: esquemaRubricaJson(),
-      limites: { maxRodadas: 1, maxTokensSaida: 900, prazoMs: PRAZO_JUIZ_MS },
+      limites: { maxRodadas: 1, maxTokensSaida: TETO_SAIDA_JUIZ, prazoMs: PRAZO_JUIZ_MS },
       modelo: p.modelo,
       esforco: 'low',
     })

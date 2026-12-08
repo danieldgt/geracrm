@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { LlmOpenRouterFerramentas, interpretarSaida, urlCloudflare } from './openrouter-ferramentas.js'
 import { paraMensagens } from './claude-ferramentas.js'
 import { faltaParaLlmFerramentas, llmFerramentasDoAmbiente } from './fabrica-ferramentas.js'
@@ -59,7 +59,8 @@ describe('OpenRouter com ferramentas', () => {
 
   it('mapeia 401 → credencial_invalida, 402 → limite_de_custo, 429 → limite_de_taxa, 503 → indisponivel', async () => {
     for (const [status, motivo] of [[401, 'credencial_invalida'], [402, 'limite_de_custo'], [429, 'limite_de_taxa'], [503, 'indisponivel']] as const) {
-      const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], buscar: fetchDeRespostas([new Response('erro', { status })]) })
+      // 429 e 503 são repetidos uma vez (ver "Repetição"): a repetição falha igual.
+      const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar: fetchDeRespostas([new Response('erro', { status }), new Response('erro', { status })]) })
       const r = await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))
       expect(r.ok).toBe(false)
       if (!r.ok) expect(r.motivo).toBe(motivo)
@@ -264,20 +265,203 @@ describe('Dois tempos: ferramentas primeiro, JSON depois', () => {
     expect(await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).toMatchObject({ ok: false, motivo: 'requisicao_invalida' })
   })
 
-  it('dado o pedido de formato fora do ar (503), então entrega o texto que já tinha em vez de derrubar o turno', async () => {
-    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], buscar: fetchDeRespostas([
-      ferramenta, texto('Temos sim, em três cores.'), new Response('fora', { status: 503 }),
+  it('dado o pedido de formato fora do ar (503, e a repetição também), então entrega o texto que já tinha em vez de derrubar o turno', async () => {
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar: fetchDeRespostas([
+      ferramenta, texto('Temos sim, em três cores.'), new Response('fora', { status: 503 }), new Response('fora', { status: 503 }),
     ]) })
     const r = await llm.rodar(pedidoBase(async () => ({ ok: true, saida: { itens: [] } })))
     expect(r).toMatchObject({ ok: true, saida: { mensagens: ['Temos sim, em três cores.'], confianca: 0.6 } })
   })
 
   it('dado tool_use_failed e o pedido de formato também fora do ar, então falha com o motivo do fornecedor (não há texto para entregar)', async () => {
-    const llm = new LlmOpenRouterFerramentas({ preset: 'groq', apiKey: 'k', modelos: ['m'], buscar: fetchDeRespostas([
+    const llm = new LlmOpenRouterFerramentas({ preset: 'groq', apiKey: 'k', modelos: ['m'], esperaRepeticaoMs: 0, buscar: fetchDeRespostas([
       new Response(JSON.stringify({ error: { message: 'Parsing failed', code: 'output_parse_failed' } }), { status: 400 }),
-      new Response('fora', { status: 503 }),
+      new Response('fora', { status: 503 }), new Response('fora', { status: 503 }),
     ]) })
     expect(await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).toMatchObject({ ok: false, motivo: 'indisponivel' })
+  })
+})
+
+describe('Repetição: a chamada que falhou de passagem é refeita UMA vez', () => {
+  const chamada = { id: 'c1', type: 'function', function: { name: 'catalogo_buscar', arguments: '{"consulta":"camiseta"}' } }
+  const ferramenta = { choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [chamada] } }] }
+  const final = { choices: [{ finish_reason: 'stop', message: { content: '{"mensagens":["Temos!"],"confianca":0.9}' } }] }
+  const vazio = () => new Response('', { status: 200 })
+  const status = (s: number) => new Response('fora', { status: s })
+
+  it('dado corpo vazio DEPOIS de a ferramenta rodar, quando repete a chamada, então responde sem rodar a ferramenta de novo', async () => {
+    // O caso real de 2026-12-08: o resumo do pedido saiu, a chamada seguinte veio vazia e o turno virou handoff.
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar: fetchDeRespostas([ferramenta, vazio(), final], corpos) })
+    const executadas: string[] = []
+    const r = await llm.rodar(pedidoBase(async (nome) => { executadas.push(nome); return { ok: true, saida: { itens: [] } } }))
+    expect(r).toMatchObject({ ok: true, saida: { mensagens: ['Temos!'] } })
+    expect(executadas).toEqual(['catalogo_buscar'])
+    expect(corpos).toHaveLength(3)
+    // A repetição é a MESMA chamada: mesma conversa, com o resultado da ferramenta que já rodou.
+    expect(corpos[2]!['messages']).toEqual(corpos[1]!['messages'])
+    if (r.ok) {
+      expect(r.rastro.rodadas).toBe(2)
+      expect(r.rastro.chamadas).toHaveLength(1)
+    }
+  })
+
+  it.each([429, 500, 502, 503, 504])('dado %i numa chamada, então repete e segue', async (s) => {
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar: fetchDeRespostas([status(s), final], corpos) })
+    expect(await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).toMatchObject({ ok: true, saida: { mensagens: ['Temos!'] } })
+    expect(corpos).toHaveLength(2)
+  })
+
+  it('dado 200 com `error` de fornecedor de trás (502 no OpenRouter), então repete', async () => {
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar: fetchDeRespostas([
+      { error: { message: 'Provider returned error', code: 502 } }, final,
+    ]) })
+    expect(await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).toMatchObject({ ok: true })
+  })
+
+  it('dado erro de rede (fetch lança), então repete', async () => {
+    let n = 0
+    const buscar = (async () => {
+      n += 1
+      if (n === 1) throw new TypeError('fetch failed')
+      return new Response(JSON.stringify(final), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar })
+    expect(await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).toMatchObject({ ok: true })
+    expect(n).toBe(2)
+  })
+
+  it('dado a repetição também falhar, então desiste com o motivo da falha — sem terceira tentativa', async () => {
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar: fetchDeRespostas([status(503), vazio(), final], corpos) })
+    expect(await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).toMatchObject({ ok: false, motivo: 'indisponivel', detalhe: 'corpo vazio' })
+    expect(corpos).toHaveLength(2)
+  })
+
+  it('dado uma falha passageira em cada chamada do turno, então cada chamada tem a sua repetição', async () => {
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar: fetchDeRespostas([status(503), ferramenta, vazio(), final], corpos) })
+    expect(await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).toMatchObject({ ok: true })
+    expect(corpos).toHaveLength(4)
+  })
+
+  it.each([
+    [401, 'credencial_invalida'], [402, 'limite_de_custo'], [403, 'acesso_negado'], [404, 'acesso_negado'], [400, 'requisicao_invalida'],
+  ] as const)('dado %i (não é passageiro), então NÃO repete', async (s, motivo) => {
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar: fetchDeRespostas([status(s), final], corpos) })
+    expect(await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).toMatchObject({ ok: false, motivo })
+    expect(corpos).toHaveLength(1)
+  })
+
+  it('dado 429 de cota esgotada (fatal, não taxa), então NÃO repete', async () => {
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar: fetchDeRespostas([
+      new Response(JSON.stringify({ error: { code: 'insufficient_quota', message: 'x' } }), { status: 429 }), final,
+    ], corpos) })
+    expect(await llm.rodar(pedidoBase(async () => ({ ok: true, saida: {} })))).toMatchObject({ ok: false, motivo: 'limite_de_custo' })
+    expect(corpos).toHaveLength(1)
+  })
+
+  it('dado o prazo do turno estourado, então NÃO repete', async () => {
+    let n = 0
+    const buscar = ((_u: unknown, init?: RequestInit) => {
+      n += 1
+      return new Promise((_ok, falha) => init!.signal!.addEventListener('abort', () => falha(new DOMException('aborted', 'AbortError'))))
+    }) as unknown as typeof fetch
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar })
+    const r = await llm.rodar({ ...pedidoBase(async () => ({ ok: true, saida: {} })), limites: { maxRodadas: 4, maxTokensSaida: 800, prazoMs: 50 } })
+    expect(r).toMatchObject({ ok: false, motivo: 'indisponivel', detalhe: 'prazo do turno estourado' })
+    expect(n).toBe(1)
+  })
+
+  it('dado o prazo estourar enquanto a resposta ainda chega, então falha por PRAZO (não "corpo vazio") e não repete', async () => {
+    // Evals de 2026-12-08: o turno de 20 s cortava a leitura do corpo e o rastro dizia "corpo
+    // vazio" — parecia o fornecedor, era o prazo do número.
+    let n = 0
+    const buscar = ((_u: unknown, init?: RequestInit) => {
+      n += 1
+      const corpo = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"choices":[')); init!.signal!.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError'))) } })
+      return Promise.resolve(new Response(corpo, { status: 200 }))
+    }) as unknown as typeof fetch
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar })
+    const r = await llm.rodar({ ...pedidoBase(async () => ({ ok: true, saida: {} })), limites: { maxRodadas: 4, maxTokensSaida: 800, prazoMs: 50 } })
+    expect(r).toMatchObject({ ok: false, motivo: 'indisponivel', detalhe: 'prazo do turno estourado' })
+    if (!r.ok) expect(r.rastro?.parouPor).toBe('prazo')
+    expect(n).toBe(1)
+  })
+
+  it('dado o prazo de 60 s do número, então vale inteiro — sem teto escondido de 45 s no adaptador', async () => {
+    vi.useFakeTimers()
+    try {
+      const inicio = Date.now()
+      let abortouEm: number | null = null
+      const buscar = ((_u: unknown, init?: RequestInit) => new Promise((_ok, falha) => init!.signal!.addEventListener('abort', () => {
+        abortouEm = Date.now() - inicio
+        falha(new DOMException('aborted', 'AbortError'))
+      }))) as unknown as typeof fetch
+      const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 0, buscar })
+      const r = llm.rodar({ ...pedidoBase(async () => ({ ok: true, saida: {} })), limites: { maxRodadas: 4, maxTokensSaida: 800, prazoMs: 60_000 } })
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(abortouEm).toBeNull()
+      await vi.advanceTimersByTimeAsync(10_001)
+      expect(abortouEm).toBe(60_000)
+      expect(await r).toMatchObject({ ok: false, detalhe: 'prazo do turno estourado' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('dado a espera da repetição maior que o prazo que sobra, então desiste no prazo em vez de esperar', async () => {
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], esperaRepeticaoMs: 10_000, buscar: fetchDeRespostas([status(503), final], corpos) })
+    const t0 = Date.now()
+    const r = await llm.rodar({ ...pedidoBase(async () => ({ ok: true, saida: {} })), limites: { maxRodadas: 4, maxTokensSaida: 800, prazoMs: 100 } })
+    expect(Date.now() - t0).toBeLessThan(2_000)
+    expect(r).toMatchObject({ ok: false, motivo: 'indisponivel' })
+    expect(corpos).toHaveLength(1)
+  })
+})
+
+describe('Esquema que não é o do vendedor (juiz, sugestão do playbook): o esquema decide', () => {
+  // Antes: o adaptador tratava TODA chamada como resposta do vendedor — o system mandava
+  // `{"mensagens":[…]}` e a saída sem `mensagens` virava uma mensagem de texto. O juiz e a
+  // sugestão do playbook nunca recebiam o objeto que pediram (só o Claude funcionava).
+  const rubrica = {
+    type: 'object', additionalProperties: false, required: ['aderencia'],
+    properties: { aderencia: { type: 'object', properties: { nota: { type: 'integer' }, justificativa: { type: 'string' } } } },
+  }
+  const pedidoJuiz = (): PedidoDeLaco => ({
+    sistema: [{ texto: 'Você é o juiz.', cachear: true }],
+    mensagens: [{ papel: 'cliente', texto: '<transcricao>…</transcricao>' }],
+    ferramentas: [], executar: async () => ({ ok: false, erro: 'sem ferramentas' }),
+    esquemaSaida: rubrica, limites: { maxRodadas: 1, maxTokensSaida: 4000, prazoMs: 5000 },
+  })
+  const texto = (t: string) => ({ choices: [{ finish_reason: 'stop', message: { content: t } }] })
+
+  it('dado o esquema da rubrica, então o system descreve ESSE esquema, não o formato do vendedor', async () => {
+    const corpos: Record<string, unknown>[] = []
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], buscar: fetchDeRespostas([texto('{"aderencia":{"nota":4,"justificativa":"ok"}}')], corpos) })
+    await llm.rodar(pedidoJuiz())
+    const system = (corpos[0]!['messages'] as { role: string; content: string }[])[0]!.content
+    expect(system).toContain('"aderencia"')
+    expect(system).not.toContain('"mensagens"')
+  })
+
+  it('dado o JSON do esquema (até com cerca markdown), então devolve o objeto como veio, sem virar `mensagens`', async () => {
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], buscar: fetchDeRespostas([texto('```json\n{"aderencia":{"nota":4,"justificativa":"ok"}}\n```')]) })
+    expect(await llm.rodar(pedidoJuiz())).toMatchObject({ ok: true, saida: { aderencia: { nota: 4, justificativa: 'ok' } } })
+  })
+
+  it('dado texto sem JSON, então devolve o texto para quem chamou validar (não inventa `mensagens`)', async () => {
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], buscar: fetchDeRespostas([texto('Nota 4 em aderência.')]) })
+    expect(await llm.rodar(pedidoJuiz())).toMatchObject({ ok: true, saida: 'Nota 4 em aderência.' })
+  })
+
+  it('dado resposta vazia, então falha como resposta inesperada', async () => {
+    const llm = new LlmOpenRouterFerramentas({ apiKey: 'k', modelos: ['a/x'], buscar: fetchDeRespostas([texto('   ')]) })
+    expect(await llm.rodar(pedidoJuiz())).toMatchObject({ ok: false, motivo: 'resposta_inesperada' })
   })
 })
 

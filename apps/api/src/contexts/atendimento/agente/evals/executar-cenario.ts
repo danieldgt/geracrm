@@ -184,6 +184,7 @@ interface DecisaoLida {
   readonly guardrails: MarcaGuardrail[]
   readonly ferramentas: { nome: string; saida: unknown }[]
   readonly falha_tipo: string | null
+  readonly erro: string | null
   readonly resposta: { mensagens?: string[] } | null
 }
 
@@ -372,7 +373,7 @@ export class ExecutorDeCenarios {
       }
 
       const decisoes = (await this.dono<DecisaoLida[]>`
-        SELECT id, desfecho, modo, handoff_motivo, guardrails, ferramentas, falha_tipo, resposta
+        SELECT id, desfecho, modo, handoff_motivo, guardrails, ferramentas, falha_tipo, erro, resposta
           FROM agente_decisao WHERE tenant_id = ${i.tenant} AND conversa_id = ${ctx.conversaId} ORDER BY criado_em, id`)
         .filter((d) => !vistas.has(d.id))
       for (const d of decisoes) vistas.add(d.id)
@@ -386,6 +387,8 @@ export class ExecutorDeCenarios {
       const rotulo = `[${c.id} t${k + 1}] cliente=${JSON.stringify(turno.cliente ?? turno.audio ?? '(fila)')} → desfecho=${resultado?.desfecho ?? decisoes.map((d) => d.desfecho).join('+')}`
         + ` handoff=${decisoes.map((d) => d.handoff_motivo).filter(Boolean).join(',')} ferramentas=${ferramentas.map((f) => f.nome).join(',')}`
         + ` marcas=${decisoes.flatMap((d) => d.guardrails.map((g) => `${g.etapa}/${g.codigo}`)).join(',')} saida=${JSON.stringify(saida).slice(0, 300)}`
+        // The failure is what a real run needs to be read: a handoff with no reason is almost always the model failing.
+        + decisoes.filter((d) => d.falha_tipo || d.erro).map((d) => ` falha=${d.falha_tipo ?? ''}:${(d.erro ?? '').slice(0, 200)}`).join('')
       // `EVALS_DETALHE=1`: imprime cada turno (o que entrou, o que o pipeline fez, o que saiu) — para ler a rodada real.
       if (process.env.EVALS_DETALHE) process.stdout.write(`${rotulo}\n`)
       const abertura = textoAbertura({ assistenteNome: this.suite.persona.nome, loja: this.suite.persona.loja, clienteNome: ctx.nomeContato, privacidade: {} })
