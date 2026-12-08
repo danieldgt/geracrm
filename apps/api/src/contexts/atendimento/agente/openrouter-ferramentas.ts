@@ -1,7 +1,7 @@
 import type {
   PedidoDeLaco, PortaLlmFerramentas, ResultadoLaco, CapacidadesLlmFerramentas, ChamadaRegistrada, RastroDoLaco,
 } from './porta-llm.js'
-import type { MotivoFalhaLlm } from './porta.js'
+import { classeDaFalhaLlm, type MotivoFalhaLlm } from './porta.js'
 import { SLOTS_QUALIFICACAO } from '@geracrm/shared'
 
 /**
@@ -31,6 +31,13 @@ const MODELOS_POR_CHAMADA = 3
  * ("vou verificar para você") e NUNCA chamam ferramenta. Por isso, enquanto há
  * ferramenta, a chamada vai sem `response_format`; se o modelo parar com texto
  * que não está no esquema, uma chamada final SEM ferramentas pede o JSON.
+ *
+ * ⚠️ REPETIÇÃO (2026-12-08): falha PASSAGEIRA de uma chamada (corpo vazio, 429, 5xx,
+ * rede) refaz a MESMA chamada uma vez, depois de `ESPERA_REPETICAO_MS`. É seguro mesmo
+ * depois de ferramenta: o resultado dela já está na conversa e nada roda de novo —
+ * diferente de refazer o TURNO, que a política de falha proíbe quando há efeito
+ * (`pipeline/falha-llm.ts`). Caso real: o resumo do pedido saiu, a chamada seguinte
+ * veio vazia do OpenRouter gratuito e o turno virou handoff.
  */
 export const PRESETS = {
   openrouter: { url: URL_COMPLETIONS, cadeia: true, strict: true },
@@ -55,15 +62,25 @@ export function urlCloudflare(contaId: string): string {
  */
 const PEDIDO_DE_FORMATO = '[sistema] Agora devolva a resposta final ao cliente SOMENTE no JSON do <formato_obrigatorio>, sem texto fora dele.'
 
+/** Espera antes de repetir a chamada que falhou de passagem (ver PRESETS). Curta: o turno tem prazo. */
+export const ESPERA_REPETICAO_MS = 1_000
+
 export interface ConfigOpenRouterFerramentas {
   readonly apiKey: string
   readonly modelos: readonly string[]
   readonly buscar?: typeof fetch | undefined
+  /**
+   * Teto EXTRA, além do prazo do pedido. Ausente = só o prazo do pedido vale.
+   * ⚠️ Havia um padrão de 45 s aqui: cortava em silêncio o prazo de 60 s do número e os 90 s
+   *    da sugestão do playbook — e o corte no meio da leitura aparecia como "corpo vazio".
+   */
   readonly timeoutMs?: number | undefined
   /** Fornecedor OpenAI-compatível. Padrão: openrouter. */
   readonly preset?: PresetCompat | undefined
   /** URL alternativa (qualquer endpoint `chat/completions` compatível). */
   readonly url?: string | undefined
+  /** Espera antes de repetir uma chamada. Padrão: `ESPERA_REPETICAO_MS` (testes: 0). */
+  readonly esperaRepeticaoMs?: number | undefined
 }
 
 type MensagemFio =
@@ -77,9 +94,10 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
   readonly capacidades: CapacidadesLlmFerramentas = { ferramentas: true, saidaEstruturada: true, cacheDePrefixo: false }
   readonly #modelos: readonly string[]
   readonly #buscar: typeof fetch
-  readonly #timeoutMs: number
+  readonly #timeoutMs: number | undefined
   readonly #preset: (typeof PRESETS)[PresetCompat]
   readonly #url: string
+  readonly #esperaRepeticaoMs: number
   constructor(private readonly cfg: ConfigOpenRouterFerramentas) {
     const preset = cfg.preset ?? 'openrouter'
     this.nome = preset
@@ -88,7 +106,8 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
     if (!this.#url) throw new Error(`preset ${preset} exige url`)
     this.#modelos = cfg.modelos.map((m) => m.trim()).filter(Boolean).slice(0, this.#preset.cadeia ? MODELOS_POR_CHAMADA : 1)
     this.#buscar = cfg.buscar ?? fetch
-    this.#timeoutMs = cfg.timeoutMs ?? 45_000
+    this.#timeoutMs = cfg.timeoutMs
+    this.#esperaRepeticaoMs = cfg.esperaRepeticaoMs ?? ESPERA_REPETICAO_MS
   }
 
   async rodar(pedido: PedidoDeLaco): Promise<ResultadoLaco> {
@@ -99,16 +118,26 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
     let modeloUsado = pedido.modelo?.trim() || this.#modelos[0] || ''
     const rastro = (parouPor: RastroDoLaco['parouPor']): RastroDoLaco => ({ chamadas, rodadas, uso, modelo: modeloUsado, latenciaMs: Date.now() - inicio, parouPor })
     const prazo = new AbortController()
-    const timer = setTimeout(() => prazo.abort(), Math.min(pedido.limites.prazoMs, this.#timeoutMs))
+    const timer = setTimeout(() => prazo.abort(), Math.min(pedido.limites.prazoMs, this.#timeoutMs ?? Infinity))
 
     const tools = pedido.ferramentas.map((f) => ({
       type: 'function' as const,
       function: { name: f.nome, description: f.descricao, parameters: f.esquema, ...(this.#preset.strict ? { strict: true } : {}) },
     }))
+    // ⚠️ O ESQUEMA DECIDE. O do vendedor (tem `mensagens`) leva o formato do turno e a
+    //    normalização dos gratuitos (`interpretarSaida`); qualquer outro (juiz, sugestão do
+    //    playbook) vai descrito como veio e volta como objeto, para quem chamou validar.
+    //    Antes, toda chamada era tratada como do vendedor e o juiz nunca recebia a rubrica.
+    const doVendedor = esquemaDoVendedor(pedido.esquemaSaida)
+    const interpretar = doVendedor ? interpretarSaida : saidaDoEsquema
+    const estruturada = doVendedor ? respostaEstruturada : (t: string): boolean => objetoJson(t) !== null
     // ⚠️ O esquema vai ESCRITO no system também: modelo gratuito que ignora
     //    `response_format` ainda sabe o que devolver.
+    const formatoObrigatorio = doVendedor
+      ? `Responda SOMENTE com um objeto JSON válido, sem texto fora dele, neste formato: {"mensagens":["texto da primeira bolha","(opcional) segunda bolha"],"confianca":0.9,"fase":"descoberta|recomendacao|proposta|fechamento|handoff","handoff":{"motivo":"...","resumo":"..."} (opcional),"slots":{"cidade":"..."} (opcional; só chaves ${SLOTS_QUALIFICACAO.join('|')} e só o que o cliente disse)}`
+      : `Responda SOMENTE com um objeto JSON válido, sem texto fora dele, que siga este JSON Schema: ${JSON.stringify(pedido.esquemaSaida)}`
     const mensagens: MensagemFio[] = [
-      { role: 'system', content: pedido.sistema.map((b) => b.texto).join('\n\n') + `\n\n<formato_obrigatorio>Responda SOMENTE com um objeto JSON válido, sem texto fora dele, neste formato: {"mensagens":["texto da primeira bolha","(opcional) segunda bolha"],"confianca":0.9,"fase":"descoberta|recomendacao|proposta|fechamento|handoff","handoff":{"motivo":"...","resumo":"..."} (opcional),"slots":{"cidade":"..."} (opcional; só chaves ${SLOTS_QUALIFICACAO.join('|')} e só o que o cliente disse)}</formato_obrigatorio>` },
+      { role: 'system', content: pedido.sistema.map((b) => b.texto).join('\n\n') + `\n\n<formato_obrigatorio>${formatoObrigatorio}</formato_obrigatorio>` },
       ...paraFio(pedido.mensagens),
     ]
     const modelos = pedido.modelo?.trim() ? [pedido.modelo.trim()] : this.#modelos
@@ -132,10 +161,18 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
     }
     const falhar = (f: { motivo: MotivoFalhaLlm; detalhe?: string }, parouPor: RastroDoLaco['parouPor'] = 'fim'): ResultadoLaco => {
       if (fase === 'formatar' && textoDoLaco) {
-        const saida = interpretarSaida(textoDoLaco)
+        const saida = interpretar(textoDoLaco)
         if (saida) return { ok: true, saida, rastro: rastro('fim') }
       }
       return { ok: false, ...f, rastro: rastro(parouPor) }
+    }
+    // A chamada em curso já foi repetida? Volta a false quando uma resposta chega (uma repetição POR chamada).
+    let repetiu = false
+    const repetir = async (motivo: MotivoFalhaLlm): Promise<boolean> => {
+      if (repetiu || prazo.signal.aborted || classeDaFalhaLlm(motivo) !== 'transitoria') return false
+      repetiu = true
+      await esperar(this.#esperaRepeticaoMs, prazo.signal)
+      return !prazo.signal.aborted
     }
 
     try {
@@ -152,11 +189,18 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
           ...(formato === 'json_schema' ? { response_format: { type: 'json_schema', json_schema: { name: 'resposta_do_agente', strict: true, schema: pedido.esquemaSaida } } }
             : formato === 'json_object' ? { response_format: { type: 'json_object' } } : {}),
         }
-        const r = await this.#buscar(this.#url, {
-          method: 'POST', signal: prazo.signal,
-          headers: { authorization: `Bearer ${this.cfg.apiKey}`, 'content-type': 'application/json', 'x-title': 'GeraCRM' },
-          body: JSON.stringify(corpo),
-        })
+        let r: Response
+        try {
+          r = await this.#buscar(this.#url, {
+            method: 'POST', signal: prazo.signal,
+            headers: { authorization: `Bearer ${this.cfg.apiKey}`, 'content-type': 'application/json', 'x-title': 'GeraCRM' },
+            body: JSON.stringify(corpo),
+          })
+        } catch (e) {
+          // Rede (conexão caiu, DNS): passageira. Prazo estourado não repete (`repetir` confere).
+          if (await repetir('indisponivel')) { rodadas -= 1; continue }
+          throw e
+        }
         if (!r.ok) {
           const texto = await r.text().catch(() => '')
           // Fornecedor recusou o FORMATO (ou o strict/tools): desce um degrau e repete a rodada.
@@ -171,7 +215,9 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
             pedirFormato('')
             continue
           }
-          return falhar(mapearStatus(r.status, texto))
+          const f = mapearStatus(r.status, texto)
+          if (await repetir(f.motivo)) { rodadas -= 1; continue }
+          return falhar(f)
         }
         const json = await r.json().catch(() => null) as RespostaFio | null
         if (json?.error) {
@@ -184,10 +230,19 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
           }
           // O OpenRouter repassa o status do fornecedor de trás em `error.code`: 403 lá é acesso negado aqui.
           const codigo = typeof json.error.code === 'number' ? json.error.code : null
-          if (codigo !== null && codigo >= 400) return falhar(mapearStatus(codigo, json.error.message ?? ''))
-          return falhar({ motivo: 'indisponivel', detalhe: json.error.message ?? 'erro do fornecedor' })
+          const f = codigo !== null && codigo >= 400
+            ? mapearStatus(codigo, json.error.message ?? '')
+            : { motivo: 'indisponivel' as const, detalhe: json.error.message ?? 'erro do fornecedor' }
+          if (await repetir(f.motivo)) { rodadas -= 1; continue }
+          return falhar(f)
         }
-        if (!json) return falhar({ motivo: 'indisponivel', detalhe: 'corpo vazio' })
+        // Prazo estourado no meio da leitura do corpo: é prazo, não fornecedor (nem "corpo vazio").
+        if (!json && prazo.signal.aborted) return falhar({ motivo: 'indisponivel', detalhe: 'prazo do turno estourado' }, 'prazo')
+        if (!json) {
+          if (await repetir('indisponivel')) { rodadas -= 1; continue }
+          return falhar({ motivo: 'indisponivel', detalhe: 'corpo vazio' })
+        }
+        repetiu = false
         modeloUsado = json.model ?? modeloUsado
         const u = json.usage
         if (u) {
@@ -216,14 +271,14 @@ export class LlmOpenRouterFerramentas implements PortaLlmFerramentas {
         const texto = (msg.content ?? '').trim()
         // Segundo tempo: o modelo parou de chamar ferramenta com texto fora do esquema.
         if (fase === 'laco' && ultima) bateuTeto = true
-        if (fase === 'laco' && tools.length > 0 && !respostaEstruturada(texto)) {
+        if (fase === 'laco' && tools.length > 0 && !estruturada(texto)) {
           pedirFormato(texto)
           continue
         }
         // Na chamada final, se o JSON não veio, vale o texto do laço (o pedido de formato não acrescentou nada).
-        const saida = fase === 'formatar' && textoDoLaco && !respostaEstruturada(texto)
-          ? interpretarSaida(textoDoLaco)
-          : interpretarSaida(texto) ?? (textoDoLaco ? interpretarSaida(textoDoLaco) : null)
+        const saida = fase === 'formatar' && textoDoLaco && !estruturada(texto)
+          ? interpretar(textoDoLaco)
+          : interpretar(texto) ?? (textoDoLaco ? interpretar(textoDoLaco) : null)
         if (!saida) return { ok: false, motivo: 'resposta_inesperada', detalhe: 'resposta vazia', rastro: rastro('fim') }
         return { ok: true, saida, rastro: rastro(bateuTeto ? 'max_rodadas' : 'fim') }
       }
@@ -278,6 +333,42 @@ function recusouFormato(texto: string): boolean {
   //    requested parameters" quando nenhum fornecedor aceita o formato pedido — é degrau de formato,
   //    não modelo inexistente (sem isto o 404 bloquearia o modelo por 1 h à toa).
   return /response_format|json_schema|json_object|strict|structured|grammar|schema|propertyNames|unimplemented keys|requested parameters/i.test(texto)
+}
+
+/** Espera `ms`, ou menos se o prazo do turno estourar antes. */
+function esperar(ms: number, sinal: AbortSignal): Promise<void> {
+  if (ms <= 0 || sinal.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const fim = (): void => {
+      clearTimeout(t)
+      sinal.removeEventListener('abort', fim)
+      resolve()
+    }
+    const t = setTimeout(fim, ms)
+    sinal.addEventListener('abort', fim, { once: true })
+  })
+}
+
+/** O esquema pedido é o da resposta do vendedor (`respostaDoAgente`: tem `mensagens`)? */
+function esquemaDoVendedor(esquema: Record<string, unknown>): boolean {
+  const props = esquema['properties']
+  return !!props && typeof props === 'object' && 'mensagens' in props
+}
+
+/** O objeto JSON do texto (sem cerca markdown), ou null. */
+function objetoJson(texto: string): Record<string, unknown> | null {
+  const c = extrairJson(texto.replace(/^```(?:json)?\s*|\s*```$/g, '').trim())
+  return c && typeof c === 'object' && !Array.isArray(c) ? c as Record<string, unknown> : null
+}
+
+/**
+ * Saída de um esquema que NÃO é o do vendedor: o objeto JSON como veio, ou o texto cru —
+ * quem chamou valida com o próprio esquema (Zod na borda). Null só para resposta vazia.
+ */
+function saidaDoEsquema(texto: string): unknown {
+  const limpo = texto.replace(/^```(?:json)?\s*|\s*```$/g, '').trim()
+  if (!limpo) return null
+  return objetoJson(limpo) ?? limpo
 }
 
 /**

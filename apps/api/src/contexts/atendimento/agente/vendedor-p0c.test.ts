@@ -18,7 +18,8 @@ import type { CatalogoPorta, Ligacoes, PedidoParaLlm, PedidoPorta } from './ferr
  *   (e) slots ditos no 1º turno com resposta fixa entram na sessão que ela abre;
  *   (h) turno com resposta no formato fecha `agente_llm_indisponivel` (se nenhum OUTRO número falhou há pouco);
  *   (j) escassez só sai com saldo BAIXO (0 < saldo ≤ LIMIAR_ESCASSEZ) de ferramenta de estoque no turno;
- *   (p) fuso inválido gravado no tenant não derruba o turno nem as ativas.
+ *   (p) fuso inválido gravado no tenant não derruba o turno nem as ativas;
+ *   (r) modelo que raciocina antes de responder cabe no teto de saída do turno.
  */
 const T = 'c0c00000-0000-4000-8000-000000000001'
 const PV = 'c0c00000-1111-4000-8000-000000000001'
@@ -184,6 +185,26 @@ describe('(a) fontes de número de fora do laço', () => {
     expect(r.desfecho).toBe('handoff')
     expect(enviados.join(' ')).not.toContain('15%')
     expect(await codigos()).toContain('numero_sem_fonte')
+  })
+})
+
+describe('(r) modelo que raciocina (Nemotron, GPT-OSS)', () => {
+  // Evals de 2026-12-08: com teto 1500, o pedido em grade fazia o Nemotron raciocinar além do
+  // teto, a chamada parava por `length` antes da resposta e o turno virava handoff.
+  const RACIOCINIO = 2_500
+  const queRaciocina: PortaLlmFerramentas = {
+    nome: 'raciocina-p0c', capacidades: { ferramentas: true, saidaEstruturada: true, cacheDePrefixo: false },
+    async rodar(p: PedidoDeLaco): Promise<ResultadoLaco> {
+      const rastro = { chamadas: [], rodadas: 1, uso: { entrada: 10, saida: p.limites.maxTokensSaida, cacheLeitura: 0, cacheEscrita: 0 }, modelo: 'modelo-sem-preco-p0c', latenciaMs: 1 }
+      if (p.limites.maxTokensSaida < RACIOCINIO + 300) return { ok: false, motivo: 'resposta_inesperada', detalhe: 'estourou o teto de tokens de saída', rastro: { ...rastro, parouPor: 'max_tokens' } }
+      return { ok: true, saida: { mensagens: ['Montei a grade: 3 P, 5 M e 2 G.'], confianca: 0.9 }, rastro: { ...rastro, parouPor: 'fim' } }
+    },
+  }
+
+  it('dado um pedido em grade e um modelo que gasta ~2,5 mil tokens pensando, quando o turno roda, então responde em vez de virar handoff', async () => {
+    const r = await turno('da camiseta verde quero 3 P, 5 M e 2 G', queRaciocina)
+    expect(r.desfecho).toBe('respondeu')
+    expect(enviados.at(-1)).toBe('Montei a grade: 3 P, 5 M e 2 G.')
   })
 })
 

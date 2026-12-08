@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import postgres from 'postgres'
 import type { FastifyInstance } from 'fastify'
 import { criarApp } from '../../app.js'
@@ -630,8 +630,17 @@ describe('revisão de segurança (F3b)', () => {
     const atacante = novoIp()
     const aleatoria = (i: number) => (i.toString(36) + 'q'.repeat(20)).slice(0, 24).toLowerCase()
     const codigos: number[] = []
-    for (let i = 0; i < 10_000; i++) {
-      codigos.push((await pub('POST', `/publico/f/${aleatoria(i)}/respostas`, { respostas: {} }, atacante)).statusCode)
+    // ⚠️ O limitador conta por balde FIXO de 60 s (`limite-taxa.ts`). Com a suíte inteira rodando, o laço
+    //    atravessava a virada do minuto e o 2º balde liberava mais 60 (deu 120 em 2026-12-08). Só o `Date`
+    //    fica parado no início de um minuto: timers e banco seguem reais.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Math.ceil(Date.now() / 60_000) * 60_000)
+    try {
+      for (let i = 0; i < 10_000; i++) {
+        codigos.push((await pub('POST', `/publico/f/${aleatoria(i)}/respostas`, { respostas: {} }, atacante)).statusCode)
+      }
+    } finally {
+      vi.useRealTimers()
     }
     // Só os primeiros (teto global) chegam a consultar o banco; o resto é 429 antes de qualquer SELECT.
     expect(codigos.filter((c) => c === 404).length).toBeLessThanOrEqual(60)

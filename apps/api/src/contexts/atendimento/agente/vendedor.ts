@@ -137,6 +137,14 @@ type RespostaRegistrada = Pick<RespostaDoAgente, 'confianca'> & {
 /** O texto que substitui uma resposta com valor sem origem em ferramenta. */
 const AVISO_VALOR_BLOQUEADO = 'Vou confirmar os valores certinhos com a equipe e já te retorno.'
 
+/**
+ * Teto de saída de CADA chamada do turno. ⚠️ Modelo que raciocina (Nemotron, GPT-OSS)
+ * conta o raciocínio como saída: com 1500, pedido em grade ("3 P, 5 M e 2 G") estourava
+ * antes da resposta e o turno virava handoff (evals de 2026-12-08). É teto, não gasto: o
+ * custo sai do uso real e o teto diário por número (ADR-032) segue valendo.
+ */
+export const TETO_SAIDA_TURNO = 4_000
+
 export async function conduzirTurnoVendedor(tarefa: Tarefa, deps: DepsTurno): Promise<ResultadoTurnoVendedor> {
   const agora = deps.agora ?? new Date()
   const { tenant_id: tenantId, conversa_id: conversaId, canal_id: canalId } = tarefa
@@ -517,7 +525,7 @@ export async function conduzirTurnoVendedor(tarefa: Tarefa, deps: DepsTurno): Pr
   const r = await llm.rodar({
     sistema, mensagens, ferramentas: registro.definicoes, executar: registro.executar,
     esquemaSaida: esquemaDaResposta(),
-    limites: { maxRodadas: cfg.maxRodadas, maxTokensSaida: 1500, prazoMs: cfg.prazoTurnoMs },
+    limites: { maxRodadas: cfg.maxRodadas, maxTokensSaida: TETO_SAIDA_TURNO, prazoMs: cfg.prazoTurnoMs },
     esforco: 'low',
   })
   // Com o tenant, modelo sem preço no catálogo abre o alerta `preco_desconhecido` já (P0c-c).
