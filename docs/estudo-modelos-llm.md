@@ -3,6 +3,133 @@
 > 2026-10-04. Pergunta do dono: "quais LLMs gratuitas dão conta do nosso escopo, e como deixar o
 > cliente do CRM escolher o modelo — com a Gera3 controlando o que cada cliente pode usar?"
 
+## 0. Revisão de 2026-12-08 — teste prático dos gratuitos (substitui a tabela do §2)
+
+> Motivo: alerta "IA do agente falhou (transitoria: indisponivel)" em produção (principal só com
+> `:free` do OpenRouter, sem reserva) e pedido do dono para reavaliar os modelos gratuitos.
+
+### 0.1 O que mudou desde outubro
+
+- **Groq desligou o Llama 3.3 70B e o Llama 3.1 8B em 16/08/2026** — a nossa chave recebe 404.
+  Restam GPT-OSS 120B, GPT-OSS 20B e Qwen 3.8 27B. ⚠️ `llama-3.3-70b-versatile` ainda é o
+  `modeloPadrao` do Groq em `fabrica-ferramentas.ts`: reserva `groq` sem `IA_RESERVA_MODELO` cai no 404.
+  Limite medido na nossa chave (cabeçalhos): **1.000 req/dia e 8.000 tokens/min** (a documentação
+  fala em 200 mil tokens/dia).
+- **Cerebras não tem mais plano gratuito permanente**: só um crédito de teste de US$ 5 por 30 dias, com cartão.
+- **Gemini**: o 2.5 Flash saiu do plano gratuito; hoje são gratuitos o 3.8/3.6 Flash, o 3.5/3.1 Flash-Lite e
+  o 4 Hydrogen — mas a tabela oficial diz que, **no plano gratuito, os dados são usados para melhorar os
+  produtos do Google**. Para conversa de cliente (LGPD): não.
+- **OpenRouter**: o `qwen/qwen3-coder:free` do catálogo não existe mais; sobram 12 gratuitos. A conta
+  já comprou crédito, então tem **1.000 chamadas gratuitas/dia** e 20/min. Os gratuitos mais
+  procurados (Gemma 4, Particle) devolveram 429 do fornecedor em todas as tentativas. Alguns
+  fornecedores gratuitos treinam com os dados — conferir na conta a opção de privacidade dos
+  modelos gratuitos.
+- **Cloudflare Workers AI (candidato novo)**: 10 mil neurons/dia grátis, **não treina com o conteúdo
+  do cliente**, e já temos conta e token (embeddings). Qwen3 30B e Nemotron 3 120B foram
+  descontinuados em 20/11; DeepSeek V4.1 Flash e GLM 5.3 exigem o plano Workers Paid.
+- **Mistral (Experiment)** continua treinando com os dados, a menos que se desligue a opção, e
+  aceita 1 req/s. **NVIDIA build.nvidia.com** é para avaliação, não para produção.
+
+### 0.2 O teste
+
+Um turno de vendedor em pt-BR — *"Bom dia! Vocês têm detergente neutro de 5 litros? Quanto fica
+10 unidades?"* — com duas ferramentas (`buscar_produto`, `cotar`) e o esquema da resposta, 3 vezes
+por modelo. **Passa** quem chama as duas ferramentas, devolve JSON válido, dá o total certo
+(R$ 189,00) e não inventa número. Dois jeitos de chamar:
+
+- **A — como o adaptador faz hoje** (`openrouter-ferramentas.ts`): ferramentas e
+  `response_format: json_schema` com `strict`, juntos, desde a 1ª rodada.
+- **B — em dois tempos**: rodadas de ferramenta sem `response_format`; o JSON é pedido numa chamada
+  final sem ferramentas (json_schema → json_object → nada).
+
+| Modelo | Onde | A (hoje) | B | Tempo/turno (B) | Nota |
+|---|---|---|---|---|---|
+| **Nemotron 3.5 Super VL** (o de produção) | OpenRouter `:free` | **0/3** — "vou verificar" e para | **3/3** | ~10 s | |
+| **Nemotron 3 Ultra 550B** | OpenRouter `:free` | 0/3 | **3/3** | 15–20 s | respostas mais completas |
+| Nemotron 3.5 Lightning | OpenRouter `:free` | 0/3 (1× disse preço sem consultar) | 3/3 | 14–17 s | |
+| `openrouter/free` | OpenRouter | 0/3 | 3/3 | 20–41 s | lento; muda de modelo a cada chamada |
+| Gemma 4 31B / 26B, Particle 1 | OpenRouter `:free` | 429 | 429 | — | fornecedor saturado |
+| Flint 1.1, Nemotron Nano Omni | OpenRouter `:free` | 0/3 | — | — | |
+| ScaleDown toolcall | OpenRouter `:free` | falha | — | — | só devolve chamada de ferramenta |
+| GPT-OSS 120B | Groq | 0/3 (erro do Groq) | 3/3¹ | 7–14 s | ¹ o Groq recusa `strict` com campo opcional; passou com json_object |
+| GPT-OSS 20B | Groq | 1/3 | 1/3 | 2–3 s | sem esquema, troca `mensagens` por `messages` |
+| Qwen 3.8 27B | Groq | 0/3 | 0/3 | < 2 s | não chama ferramenta |
+| **GLM 4.7 Flash** | Cloudflare | **3/3** | — | 6–8 s | o mais barato em neurons |
+| **GPT-OSS 120B** | Cloudflare | **3/3** | — | 9–13 s | |
+| GPT-OSS 20B | Cloudflare | 3/3 | — | 4–27 s | latência irregular |
+| Qwen 3.8 27B | Cloudflare | 0/3 — **inventou o preço nas 3** | — | — | perigoso |
+| Mistral Small 3.1, Llama 3.3 70B, Gemma 4 26B | Cloudflare | 0/3 | — | — | não chamam ferramenta |
+
+O que o teste mostra: **com o adaptador de hoje, nenhum gratuito do OpenRouter chama ferramenta** —
+o `json_schema` com `strict` na mesma chamada força a resposta final na hora. O mesmo modelo, em dois
+tempos, acerta 3/3. A Cloudflare respeita ferramentas e esquema juntos.
+
+⚠️ Limites do teste: 3 execuções por modelo, cenário curto (~1,5 mil tokens; o prompt real tem
+3–5 mil), uma única janela de horário (8/12, ~13h UTC). Serve para **eliminar**, não para aprovar:
+antes de liberar um modelo, rodar as conversas douradas (`IA_E2E=1`) com ele.
+
+### 0.3 Quanto cabe no gratuito (turno real ≈ 3 chamadas × 5 mil tokens)
+
+| Onde | Limite | Turnos/dia, mais ou menos |
+|---|---|---|
+| OpenRouter `:free` | 1.000 chamadas/dia na conta, 20/min | ~300 — o limite de verdade é o 429 do fornecedor |
+| Groq | 8.000 tokens/min, 200 mil/dia | ~13; e uma chamada de 5 mil tokens por minuto |
+| Cloudflare (10 mil neurons/dia, divididos com os embeddings) | GLM 4.7 Flash / GPT-OSS 20B / GPT-OSS 120B | ~90 / ~34 / ~19 |
+
+### 0.4 Lista recomendada
+
+**Usar** (depois das ações de engenharia em 0.5):
+1. **Principal:** OpenRouter `nvidia/nemotron-3.5-super-vl:free`, com
+   `nvidia/nemotron-3-ultra-550b-a55b:free` como 2º da cadeia (`IA_MODELO` com os dois).
+2. **Reserva:** Cloudflare `@cf/zai-org/glm-4.7-flash` — passa no jeito atual de chamar, não treina
+   com dados, ~90 turnos/dia grátis e outro fornecedor (cai junto só se a Cloudflare cair).
+   Alternativa na mesma conta: `@cf/openai/gpt-oss-120b` (melhor, mas ~19 turnos/dia).
+
+**Com cautela:** `openrouter/free` (lento), Nemotron 3.5 Lightning, GPT-OSS 120B no Groq (os
+8 mil tokens/min não aguentam conversa simultânea), GPT-OSS 20B na Cloudflare.
+
+**Não usar:** Qwen 3.8 27B (não chama ferramenta no Groq; inventa preço na Cloudflare), Mistral
+Small 3.1, Llama 3.3 70B, Gemma 4, Particle, ScaleDown; Gemini gratuito e Mistral Experiment
+(treinam com os dados); Cerebras (sem gratuito); NVIDIA build (não é produção).
+
+### 0.5 Ações
+
+Engenharia — **feito em 2026-12-08** (branch `fix/agente-llm-dois-tempos`):
+1. **Adaptador OpenAI-compatível em dois tempos** (`openrouter-ferramentas.ts`): sem
+   `response_format` enquanto houver ferramenta; quando o modelo para de chamar ferramenta e o texto
+   não passa no esquema, uma chamada final sem ferramentas pede o JSON (json_schema → json_object →
+   nada). O `tool_use_failed`/`output_parse_failed` do Groq vai pelo mesmo caminho. Custa +1 chamada
+   só quando o modelo não devolve o JSON sozinho; se essa chamada falhar, vale o texto que o modelo
+   já tinha dado (degrada em vez de derrubar o turno). Pedido sem ferramenta (juiz, extração) segue
+   com `json_schema` desde a 1ª chamada.
+2. **Preset `cloudflare`** (URL com `CLOUDFLARE_ACCOUNT_ID`, chave `CLOUDFLARE_AI_TOKEN`) na fábrica,
+   na reserva e no console.
+3. `COMPAT.groq.modeloPadrao` → `openai/gpt-oss-120b`.
+4. Migration `0148`: desativa `groq-llama-3-3-70b`, `groq-llama-3-1-8b`, `cerebras-llama-3-3-70b`,
+   `gemini-2-5-flash` e `openrouter-qwen3-coder-free` (número que tinha escolhido um deles cai no
+   `IA_MODELO`); inclui os dois Nemotron e os dois da Cloudflare, todos fora do padrão — o staff
+   libera por cliente.
+
+Prova com o adaptador novo contra os fornecedores reais (mesmo cenário, esquema real do vendedor,
+3 execuções): Nemotron 3.5 Super `:free` **3/3** (10–33 s); cadeia Nemotron Super + Ultra **3/3**
+(~10 s); GPT-OSS 120B no Groq **3/3** (~4 s); GLM 4.7 Flash na Cloudflare chamou as ferramentas nas
+3, mas numa delas deu só o preço unitário, sem o total.
+
+Dono (Railway), depois do deploy: `IA_MODELO` com a cadeia de 0.4,
+`IA_RESERVA_PROVEDOR=cloudflare`, `IA_RESERVA_MODELO=@cf/zai-org/glm-4.7-flash`; e, no OpenRouter,
+desligar os modelos gratuitos que treinam com os dados.
+
+Fontes da revisão: [OpenRouter — limites](https://openrouter.ai/docs/api/reference/limits) ·
+[OpenRouter — privacidade](https://openrouter.ai/docs/guides/privacy/logging) ·
+[Groq — limites](https://console.groq.com/docs/rate-limits) · [Groq — descontinuados](https://console.groq.com/docs/deprecations) ·
+[Gemini — preços](https://ai.google.dev/gemini-api/docs/pricing) · [Cerebras — limites](https://inference-docs.cerebras.ai/support/rate-limits) ·
+[Cloudflare Workers AI — preços](https://developers.cloudflare.com/workers-ai/platform/pricing/) ·
+[Cloudflare — uso de dados](https://developers.cloudflare.com/workers-ai/platform/data-usage/) ·
+[Mistral — dados do Experiment](https://help.mistral.ai/en/articles/323757-do-you-use-my-user-data-to-train-your-artificial-intelligence-models) ·
+[NVIDIA — limites do build](https://forums.developer.nvidia.com/t/api-rate-limit-increase-is-not-granted-by-requesting-it-here/368420).
+Números da nossa conta: API `/models` e `/key` do OpenRouter, `/models` e cabeçalhos do Groq,
+catálogo da Cloudflare — todos consultados em 2026-12-08.
+
 ## 1. O que o nosso escopo exige do modelo
 
 O vendedor (ADR-023) não é um chatbot de texto: a cada turno ele precisa **chamar ferramentas**
@@ -17,7 +144,7 @@ conversa. Critérios, em ordem:
 4. Latência compatível com chat (< 5 s por chamada).
 5. Limite gratuito que caiba numa loja pequena (dezenas de conversas/dia ≈ 300–600 chamadas).
 
-## 2. Levantamento (out/2026)
+## 2. Levantamento (out/2026) — desatualizado, ver §0
 
 | Fornecedor / modelo | Grátis? | Limite gratuito | Ferramentas | pt-BR | Veredito para vender |
 |---|---|---|---|---|---|

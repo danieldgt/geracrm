@@ -8,7 +8,7 @@
  * fornecedor é do servidor: nada aqui conhece credencial.
  */
 
-export const PROVEDORES_IA = ['claude', 'openrouter', 'groq', 'gemini', 'cerebras', 'maritaca'] as const
+export const PROVEDORES_IA = ['claude', 'openrouter', 'groq', 'gemini', 'cerebras', 'maritaca', 'cloudflare'] as const
 export type ProvedorIa = (typeof PROVEDORES_IA)[number]
 
 export interface ModeloIa {
@@ -39,6 +39,7 @@ const ROTULO_PROVEDOR: Readonly<Record<ProvedorIa, string>> = {
   gemini: 'Google Gemini',
   cerebras: 'Cerebras',
   maritaca: 'Maritaca',
+  cloudflare: 'Cloudflare Workers AI',
 }
 
 /** Nome do fornecedor para a tela; desconhecido (API mais nova) sai cru. */

@@ -214,9 +214,16 @@ describe('Fábrica: IA_RESERVA_* no ambiente', () => {
     expect(faltaParaReserva({ IA_RESERVA_PROVEDOR: 'bedrock' })[0]).toMatch(/inválido/)
   })
   it('pronta: usa o modelo padrão do fornecedor quando IA_RESERVA_MODELO falta', () => {
+    // ⚠️ O Groq desligou o llama-3.3-70b-versatile em 16/08/2026 (404): o padrão é o GPT-OSS 120B.
     const r = reservaDoAmbiente({ IA_RESERVA_PROVEDOR: 'groq', GROQ_API_KEY: 'k' })
-    expect(r).toMatchObject({ modelo: 'llama-3.3-70b-versatile' })
+    expect(r).toMatchObject({ modelo: 'openai/gpt-oss-120b' })
     expect(r?.porta.nome).toBe('groq')
+  })
+  it('reserva na Cloudflare: exige token e conta; padrão GLM 4.7 Flash', () => {
+    expect(faltaParaReserva({ IA_RESERVA_PROVEDOR: 'cloudflare', CLOUDFLARE_AI_TOKEN: 't' })).toEqual(['CLOUDFLARE_ACCOUNT_ID'])
+    const r = reservaDoAmbiente({ IA_RESERVA_PROVEDOR: 'cloudflare', CLOUDFLARE_AI_TOKEN: 't', CLOUDFLARE_ACCOUNT_ID: 'c' })
+    expect(r).toMatchObject({ modelo: '@cf/zai-org/glm-4.7-flash' })
+    expect(r?.porta.nome).toBe('cloudflare')
   })
   it('janela: 30 min por padrão; aceita 1–1440', () => {
     expect(janelaDaReservaMs({})).toBe(30 * MIN)
