@@ -1,7 +1,7 @@
 import { Component, ChangeDetectionStrategy, computed, effect, inject, input, output, signal, untracked } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import {
-  MODOS_AGENTE, ROTULO_MODO, OBJETIVOS_AGENTE, TONS, SLOTS_QUALIFICACAO, REGRAS_AGENTE_PADRAO,
+  MODOS_AGENTE, ROTULO_MODO, OBJETIVOS_AGENTE, TONS, SLOTS_QUALIFICACAO, REGRAS_AGENTE_PADRAO, PRAZO_TURNO_PADRAO_MS,
   avisosDasRegras, type ModoAgente, type RegrasDoAgente, type SegmentoRecorte,
 } from '@geracrm/shared'
 import {
@@ -17,7 +17,8 @@ import {
   type FormularioAgente,
 } from './agente.regras.js'
 import {
-  MODELO_PADRAO_DO_SERVIDOR, escolhaForaDaLista, opcaoPadraoDoServidor, podeEscolher, type CatalogoDoTenant,
+  MODELO_PADRAO_DO_SERVIDOR, avisoDoPrazo, escolhaForaDaLista, modeloEhLento, opcaoPadraoDoServidor, podeEscolher,
+  type CatalogoDoTenant,
 } from './modelos.regras.js'
 import { ConhecimentoServico } from './conhecimento.servico.js'
 import { ModoServico } from './modo.servico.js'
@@ -499,6 +500,8 @@ type EstadoModelos = 'carregando' | 'pronto' | 'erro'
                            [value]="f().prazoTurnoMs" (input)="mudar('prazoTurnoMs', +$any($event.target).value)"
                            [attr.aria-invalid]="erroDe('prazoTurnoMs') ? 'true' : null" />
                     @if (erroDe('prazoTurnoMs'); as e) { <span class="msg-erro">{{ e }}</span> }
+                    @else if (avisoPrazo(); as a) { <small class="alerta" role="status">{{ a }}</small> }
+                    @else { <small>Tempo máximo para o modelo responder, contando as consultas ao catálogo.</small> }
                   </label>
                   <label class="campo">
                     <span>Orçamento por dia (R$)</span>
@@ -737,6 +740,8 @@ export class AgenteConfigComponente {
   /** Os títulos de grupo só ajudam quando há os dois grupos. */
   readonly mostraTitulos = computed(() => this.grupos().every((g) => g.itens.length > 0))
   readonly foraDaLista = computed(() => escolhaForaDaLista(this.f().modelo, this.catalogo()?.itens ?? []))
+  /** Prazo do turno curto para o modelo escolhido (gratuito/que raciocina) — o corte vira handoff. */
+  readonly avisoPrazo = computed(() => avisoDoPrazo(this.f().prazoTurnoMs, modeloEhLento(this.f().modelo, this.catalogo())))
   /** Frase do estado da busca da base de conhecimento; `null` enquanto não carregou ou se falhou. */
   readonly buscaConhecimento = signal<string | null>(null)
 
@@ -956,7 +961,7 @@ function formularioDe(c: ConfigAgente | null): FormularioAgente {
     modelo: c?.modelo ?? '',
     limiarConfianca: c?.limiarConfianca ?? 0.6,
     maxRodadas: c?.maxRodadas ?? 6,
-    prazoTurnoMs: c?.prazoTurnoMs ?? 20000,
+    prazoTurnoMs: c?.prazoTurnoMs ?? PRAZO_TURNO_PADRAO_MS,
     orcamentoDiaTexto: c?.orcamentoDiaCentavos === null || c?.orcamentoDiaCentavos === undefined ? '' : centavosParaTexto(c.orcamentoDiaCentavos),
   }
 }

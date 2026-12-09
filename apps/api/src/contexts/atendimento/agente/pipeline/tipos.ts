@@ -233,6 +233,12 @@ export interface EntradaFalha {
    * tentativa não reagenda — o worker conclui a tarefa.
    */
   readonly tentativas: number
+  /**
+   * The turn deadline (`agente_config.prazo_turno_ms`) cut the model off (`rastro.parouPor === 'prazo'`).
+   * ⚠️ It is OUR limit, not the provider: the alert must point at the number's deadline (2026-12-08:
+   *    a free model needing 20–45 s against a 20 s deadline showed up as "provider unstable").
+   */
+  readonly prazoEstourado?: boolean | undefined
 }
 
 export interface DecisaoFalha {

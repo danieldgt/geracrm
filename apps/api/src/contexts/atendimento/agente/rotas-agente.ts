@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import {
-  REGRAS_AGENTE_PADRAO, validarRegrasAgente, MODOS_AGENTE, OBJETIVOS_AGENTE, SLOTS_QUALIFICACAO,
+  REGRAS_AGENTE_PADRAO, PRAZO_TURNO_PADRAO_MS, validarRegrasAgente, MODOS_AGENTE, OBJETIVOS_AGENTE, SLOTS_QUALIFICACAO,
   persona as personaSchema, alcadaAgente, ALCADA_PADRAO, PERSONA_PADRAO,
   recorteAgente, exigeConfirmacao, confirmacaoConfere, textoDeConfirmacao, decidirModoEfetivo, ehModoAgente,
   lerPlaybookVigente, personaDoPlaybook, slotsDoPlaybook, PLAYBOOK_SIMULACAO, LIMITE_MENSAGENS_SIMULACAO, FERRAMENTAS_DE_ESCRITA, objecoesAtivas,
@@ -193,7 +193,7 @@ export async function rotasAgente(app: FastifyInstance): Promise<void> {
         modelo: cfg?.modelo ?? null,
         limiarConfianca: cfg ? Number(cfg.limiar_confianca) : 0.6,
         maxRodadas: cfg?.max_rodadas ?? 6,
-        prazoTurnoMs: cfg?.prazo_turno_ms ?? 20000,
+        prazoTurnoMs: cfg?.prazo_turno_ms ?? PRAZO_TURNO_PADRAO_MS,
         orcamentoDiaCentavos: cfg?.orcamento_dia_centavos === null || cfg?.orcamento_dia_centavos === undefined ? null : Number(cfg.orcamento_dia_centavos),
         regras: {
           soQuandoNinguemDisponivel: cfg?.so_quando_ninguem_disponivel ?? p.soQuandoNinguemDisponivel,
@@ -318,7 +318,7 @@ export async function rotasAgente(app: FastifyInstance): Promise<void> {
                   ${r.reabrirAposEncerrada}, ${r.horasParaReabrir}, ${r.minutosPresenca}, ${r.maxCaracteres}, ${r.falasDeContexto},
                   ${JSON.stringify(personaFinal)}::text::jsonb, ${corpo.objetivo ?? 'vender'}, ${JSON.stringify(alcadaFinal)}::text::jsonb,
                   ${JSON.stringify(corpo.qualificacao ?? [])}::text::jsonb, ${corpo.modelo === undefined ? null : modeloCodigo},
-                  ${corpo.limiarConfianca ?? 0.6}, ${corpo.maxRodadas ?? 6}, ${corpo.prazoTurnoMs ?? 20000}, ${corpo.orcamentoDiaCentavos ?? null},
+                  ${corpo.limiarConfianca ?? 0.6}, ${corpo.maxRodadas ?? 6}, ${corpo.prazoTurnoMs ?? PRAZO_TURNO_PADRAO_MS}, ${corpo.orcamentoDiaCentavos ?? null},
                   ${corpo.recorte ? JSON.stringify(corpo.recorte) : null}::text::jsonb, now())
           ON CONFLICT (tenant_id, canal_id) DO UPDATE SET
             ativo = EXCLUDED.ativo, modo = EXCLUDED.modo, politicas = EXCLUDED.politicas,

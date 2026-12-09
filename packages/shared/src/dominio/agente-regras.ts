@@ -73,6 +73,16 @@ export interface RegrasDoAgente {
   readonly falasDeContexto: number
 }
 
+/**
+ * Prazo do turno de um número sem configuração (ms) — o mesmo DEFAULT da coluna
+ * `agente_config.prazo_turno_ms` (0149). ⚠️ Era 20 s até 2026-12-08: modelo gratuito ou
+ * que raciocina leva 20–45 s quando consulta o catálogo, o turno era cortado e virava
+ * handoff. 60 s é também o máximo aceito.
+ */
+export const PRAZO_TURNO_PADRAO_MS = 60_000
+/** Abaixo disto, modelo gratuito ou que raciocina costuma ser cortado ao consultar o catálogo. */
+export const PRAZO_TURNO_MINIMO_MODELO_LENTO_MS = 45_000
+
 /** ⚠️ Idênticos ao comportamento anterior à tela. Não são chute. */
 export const REGRAS_AGENTE_PADRAO: RegrasDoAgente = {
   soQuandoNinguemDisponivel: true,
