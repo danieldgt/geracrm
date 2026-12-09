@@ -1,6 +1,7 @@
 // ⚠️ Import direto do arquivo puro, não do barrel `ui/index.js`: o barrel puxa componentes
 // Angular e este módulo roda em spec de node sem TestBed.
 import { rotuloProvedor, type ModeloIa } from '../../../compartilhado/ui/modelos-ia.regras.js'
+import { PRAZO_TURNO_MINIMO_MODELO_LENTO_MS } from '@geracrm/shared'
 
 /**
  * Regras PURAS do seletor de modelo na tela do agente — o que é específico de
@@ -68,4 +69,30 @@ export function podeEscolher(m: Pick<ModeloIa, 'disponivel'>): boolean {
 /** Erro do seletor: o 422 chega mapeado por campo; aqui só se lê a chave certa. */
 export function erroDoSeletor(erros: Readonly<Record<string, string>>): string | null {
   return erros['modelo'] ?? null
+}
+
+/**
+ * O modelo deste número costuma levar 20–45 s quando consulta o catálogo? Gratuito ou
+ * que raciocina antes de responder (Nemotron, GPT-OSS) — `docs/estudo-modelos-llm.md` §0.
+ * O padrão do servidor conta como lento quando não é o Claude (o de produção é gratuito).
+ * ⚠️ Sem catálogo carregado não afirma nada: aviso falso ensina a ignorar aviso.
+ */
+export function modeloEhLento(
+  codigo: string, catalogo: { readonly itens: readonly Pick<ModeloIa, 'codigo' | 'gratuito'>[]; readonly provedorPadrao: string | null } | null,
+): boolean {
+  if (!catalogo) return false
+  const c = codigo.trim()
+  if (c === MODELO_PADRAO_DO_SERVIDOR) return catalogo.provedorPadrao !== null && catalogo.provedorPadrao !== 'claude'
+  return catalogo.itens.find((m) => m.codigo === c)?.gratuito ?? false
+}
+
+/**
+ * Aviso sob o "Prazo do turno" quando ele é curto para o modelo (incidente de 2026-12-08:
+ * 20 s cortavam o modelo gratuito, o turno virava handoff e o alerta culpava o fornecedor).
+ * `null` = nada a avisar.
+ */
+export function avisoDoPrazo(prazoMs: number, modeloLento: boolean): string | null {
+  if (!modeloLento || !Number.isFinite(prazoMs) || prazoMs >= PRAZO_TURNO_MINIMO_MODELO_LENTO_MS) return null
+  return `Com ${Math.round(prazoMs / 1000)} s, este modelo costuma ser cortado quando consulta o catálogo, e a conversa vai para a equipe. `
+    + `Use pelo menos ${PRAZO_TURNO_MINIMO_MODELO_LENTO_MS / 1000} s, ou um modelo mais rápido.`
 }

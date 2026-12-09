@@ -13,6 +13,7 @@ import type { PedidoDeLaco, PortaLlmFerramentas, ResultadoLaco } from '../porta-
 import type { Ligacoes } from '../ferramentas/ligacoes-porta.js'
 import {
   AVISO_INSTABILIDADE, AVISO_TRANSFERENCIA, JANELA_SEGUIDA_MS, REAGENDAR_INSTABILIDADE_MS, TIPO_ALERTA_LLM, decidirFalha,
+  mensagemDoAlertaLlm,
 } from './falha-llm.js'
 import type { EntradaFalha } from './tipos.js'
 
@@ -163,6 +164,34 @@ describe('Política de falha (pura)', () => {
   })
 })
 
+describe('Texto do alerta (puro)', () => {
+  const quando = new Date('2026-12-08T11:57:30Z')
+
+  it('⚠️ prazo do turno estourado (caso de 08/12): o texto aponta o prazo DESTE número, com os segundos, e não culpa o fornecedor', () => {
+    const t = mensagemDoAlertaLlm({ classe: 'transitoria', motivo: 'indisponivel', modo: 'autonomo', agora: quando, numero: 'WhatsApp (teste)', prazoMs: 20_000 })
+    expect(t).toContain('«WhatsApp (teste)»')
+    expect(t).toContain('20 s')
+    expect(t).toContain('Prazo do turno')
+    expect(t).toContain('2026-12-08 11:57 UTC')
+    expect(t).not.toMatch(/instável|reserva/i)
+  })
+
+  it('falha do fornecedor mantém classe e motivo e diz em qual número foi', () => {
+    const t = mensagemDoAlertaLlm({ classe: 'fatal', motivo: 'credencial_invalida', modo: 'sombra', agora: quando, numero: 'Loja', prazoMs: null })
+    expect(t).toContain('(fatal: credencial_invalida)')
+    expect(t).toContain('«Loja»')
+    expect(t).toContain('só registrado (modo sombra)')
+  })
+
+  it('todo texto avisa que a verificação é automática e que o aviso só sai quando o agente voltar', () => {
+    for (const prazoMs of [null, 20_000]) {
+      const t = mensagemDoAlertaLlm({ classe: 'transitoria', motivo: 'indisponivel', modo: 'autonomo', agora: quando, numero: null, prazoMs })
+      expect(t).toMatch(/verificado de novo a cada 15 min/i)
+      expect(t).not.toContain('«')
+    }
+  })
+})
+
 // ── 3. O turno de verdade ───────────────────────────────────────────────────
 
 const T = 'f5f50000-0000-4000-8000-000000000005'
@@ -184,7 +213,7 @@ const enviarFalso = (async (_t: string, _c: string, texto: string) => {
 const ligacoes = async (): Promise<Ligacoes> => ({ conhecimento: { async buscar() { return { trechos: [] } } } })
 
 /** Fornecedor falso com roteiro (o último passo se repete). */
-function fornecedor(nome: string, roteiro: (MotivoFalhaLlm | 'ok' | 'fora_do_formato' | { motivo: MotivoFalhaLlm; ferramentas: number })[]) {
+function fornecedor(nome: string, roteiro: (MotivoFalhaLlm | 'ok' | 'fora_do_formato' | { motivo: MotivoFalhaLlm; ferramentas?: number; prazo?: boolean })[]) {
   let i = 0
   const contagem = { chamadas: 0 }
   const porta: PortaLlmFerramentas = {
@@ -192,13 +221,14 @@ function fornecedor(nome: string, roteiro: (MotivoFalhaLlm | 'ok' | 'fora_do_for
     async rodar(): Promise<ResultadoLaco> {
       contagem.chamadas += 1
       const passo = roteiro[Math.min(i++, roteiro.length - 1)]!
-      const rastro = (chamadas = 0) => ({
+      const rastro = (chamadas = 0, parouPor: 'fim' | 'prazo' = 'fim') => ({
         chamadas: Array.from({ length: chamadas }, () => ({ nome: 'pedido_itens', entrada: {}, saida: {}, ms: 1 })),
-        rodadas: 1, uso: { entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0 }, modelo: nome, latenciaMs: 1, parouPor: 'fim' as const,
+        rodadas: 1, uso: { entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0 }, modelo: nome, latenciaMs: 1, parouPor,
       })
       if (passo === 'ok') return { ok: true, saida: { mensagens: [`Oi! Aqui é a ${nome}.`], confianca: 0.9 }, rastro: rastro() }
       if (passo === 'fora_do_formato') return { ok: true, saida: { qualquer: 'coisa' }, rastro: rastro() }
       if (typeof passo === 'string') return { ok: false, motivo: passo, detalhe: 'simulada', rastro: rastro() }
+      if (passo.prazo) return { ok: false, motivo: passo.motivo, detalhe: 'prazo do turno estourado', rastro: rastro(passo.ferramentas, 'prazo') }
       return { ok: false, motivo: passo.motivo, detalhe: 'simulada', rastro: rastro(passo.ferramentas) }
     },
   }
@@ -354,6 +384,18 @@ describe('Turno: a política, com LLM falso', () => {
     expect(r.reagendarEmMs).toBeUndefined()
     expect(reserva.contagem.chamadas).toBe(0)
     expect(enviados).toEqual([AVISO_TRANSFERENCIA])
+  })
+
+  it('⚠️ prazo do turno estourado (caso de 08/12): o alerta aponta o prazo do número, com os segundos, e não culpa o fornecedor', async () => {
+    await configurar('autonomo')
+    await dono`UPDATE agente_config SET prazo_turno_ms = 20000 WHERE tenant_id = ${T} AND canal_id = ${CANAL}`
+    const r = await turno(fornecedor('openrouter', [{ motivo: 'indisponivel', prazo: true }]).porta, { tentativas: 2 })
+    expect(r).toMatchObject({ desfecho: 'handoff', motivo: 'modelo_indisponivel' })
+    const [a] = await alertasAbertos()
+    expect(a!.mensagem).toContain('«Loja»')
+    expect(a!.mensagem).toContain('20 s')
+    expect(a!.mensagem).toContain('Prazo do turno')
+    expect(a!.mensagem).not.toMatch(/instável/i)
   })
 
   it('autônomo + fora do formato → handoff com aviso', async () => {

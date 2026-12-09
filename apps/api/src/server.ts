@@ -15,6 +15,7 @@ import { despacharPush, configVapid, envioReal } from './contexts/plataforma/pus
 import { despacharEmails, emailPorLog } from './contexts/plataforma/email-notificacao.js'
 import { enviarLembretesAgenda, INTERVALO_LEMBRETE_AGENDA_MS } from './contexts/crm/agenda-lembrete.js'
 import { processarAvisosDeReuniao, INTERVALO_AVISOS_REUNIAO_MS } from './workers/reuniao-avisos.js'
+import { processarVerificacaoLlm, INTERVALO_VERIFICACAO_LLM_MS } from './workers/verificacao-llm.js'
 import { despacharCampanhas } from './contexts/crm/despachante-campanha.js'
 import { vigiarConexaoCanais } from './contexts/atendimento/vigia-canal.js'
 import { processarTarefasDoAgente, INTERVALO_WORKER_MS } from './workers/agente.js'
@@ -280,6 +281,8 @@ if (process.env.DATABASE_ADMIN_URL) {
       const r = await processarAvisosDeReuniao(donoAquisicao as never, new Date())
       return { processadas: r.lembretes + r.desfechos + r.noShows + r.handoffs + r.reagendados, ...r }
     }],
+    // Alerta de IA aberto: turno de teste a cada 15 min — fecha quando o agente volta, fica enquanto não volta.
+    ['verificacaoLlm', INTERVALO_VERIFICACAO_LLM_MS, () => processarVerificacaoLlm(donoAquisicao as never, { ligacoes: ligacoesPadrao }, new Date())],
   ] as const) {
     let rodando = false
     intervalosAquisicao.push(setInterval(() => {

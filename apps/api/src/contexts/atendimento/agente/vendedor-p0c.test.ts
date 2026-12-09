@@ -277,6 +277,15 @@ describe('(h) alerta de IA indisponível fecha quando o modelo volta', () => {
     await turno('oi', llm(['Oi! Como posso ajudar?']))
     expect(await abertos()).toBe(0)
   })
+
+  it('⚠️ falha em SIMULAÇÃO no número B (playground ou verificação automática) não segura o alerta: A respondendo fecha', async () => {
+    await configurar('autonomo', null, CANAL_B)
+    await abrirAlerta()
+    const r = await conduzirTurnoVendedor(await tarefa('oi', CONVERSA_B, CANAL_B), { llm: malformado, ligacoes, enviar: enviarFalso, simulacao: true })
+    expect(r.desfecho).toBe('falha')
+    await turno('oi', llm(['Oi! Como posso ajudar?']))
+    expect(await abertos()).toBe(0)
+  })
 })
 
 describe('(j) escassez só com saldo BAIXO consultado no turno', () => {

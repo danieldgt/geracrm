@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { errosDoServidor } from './agente.regras.js'
-import { erroDoSeletor, escolhaForaDaLista, opcaoPadraoDoServidor, podeEscolher } from './modelos.regras.js'
+import {
+  MODELO_PADRAO_DO_SERVIDOR, avisoDoPrazo, erroDoSeletor, escolhaForaDaLista, modeloEhLento, opcaoPadraoDoServidor, podeEscolher,
+} from './modelos.regras.js'
 
 describe('Primeira opção: padrão do servidor', () => {
   it('dado provedor padrão com chave, então "Padrão do servidor (Nome)" disponível', () => {
@@ -69,5 +71,35 @@ describe('Card desabilitado quando o servidor não tem a chave', () => {
   it('indisponível não pode ser escolhido; disponível pode', () => {
     expect(podeEscolher({ disponivel: false })).toBe(false)
     expect(podeEscolher({ disponivel: true })).toBe(true)
+  })
+})
+
+describe('Aviso de prazo curto para o modelo (incidente de 08/12: 20 s cortando um modelo gratuito)', () => {
+  const gratis = { codigo: 'nemotron', gratuito: true }
+  const pago = { codigo: 'sonnet', gratuito: false }
+  const catalogo = (provedorPadrao: string | null) => ({ itens: [gratis, pago], provedorPadrao })
+
+  it('modelo gratuito escolhido é lento; pago não é', () => {
+    expect(modeloEhLento('nemotron', catalogo('claude'))).toBe(true)
+    expect(modeloEhLento('sonnet', catalogo('openrouter'))).toBe(false)
+  })
+
+  it('padrão do servidor: lento quando não é o Claude; sem catálogo carregado, não afirma nada', () => {
+    expect(modeloEhLento(MODELO_PADRAO_DO_SERVIDOR, catalogo('openrouter'))).toBe(true)
+    expect(modeloEhLento(MODELO_PADRAO_DO_SERVIDOR, catalogo('claude'))).toBe(false)
+    expect(modeloEhLento(MODELO_PADRAO_DO_SERVIDOR, catalogo(null))).toBe(false)
+    expect(modeloEhLento('nemotron', null)).toBe(false)
+  })
+
+  it('dado modelo lento e prazo de 20 s, então avisa com os segundos e o mínimo recomendado', () => {
+    const a = avisoDoPrazo(20_000, true)
+    expect(a).toContain('20 s')
+    expect(a).toContain('45 s')
+  })
+
+  it('sem aviso com prazo de 45 s ou mais, ou com modelo rápido', () => {
+    expect(avisoDoPrazo(45_000, true)).toBeNull()
+    expect(avisoDoPrazo(60_000, true)).toBeNull()
+    expect(avisoDoPrazo(20_000, false)).toBeNull()
   })
 })

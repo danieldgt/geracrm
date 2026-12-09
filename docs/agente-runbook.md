@@ -67,8 +67,17 @@ para acordar gente de madrugada, recalibrar com 2–4 semanas de histórico.
   aviso e novo turno em 30 s; 2ª seguida → handoff. Se nem a reserva responde por mais de 15 min,
   rebaixar para `sombra` (kill switch) e avisar a equipe para atender pela fila. Erro de modelo
   específico: trocar `IA_MODELO` ou o modelo do número no catálogo.
-- **Volta:** o primeiro turno bem-sucedido do tenant fecha `agente_llm_indisponivel`. Subir o modo de
-  volta só depois de `agente:smoke` ok.
+- **Prazo do turno, não fornecedor:** alerta "IA do agente não respondeu a tempo … (prazo do turno de
+  N s)" = o modelo levou mais que `agente_config.prazo_turno_ms` do número (rastro `parouPor: 'prazo'`).
+  Ação: subir o prazo (Agente vendedor → Configurar → Avançado, até 60 s) ou trocar por modelo mais
+  rápido. Gratuito/que raciocina leva 20–45 s com consulta ao catálogo (incidente de 2026-12-08: 20 s
+  cortavam o Nemotron e o alerta dizia "fornecedor instável").
+- **Volta:** o primeiro turno real bem-sucedido do número fecha `agente_llm_indisponivel`. Sem tráfego,
+  quem fecha é a **verificação automática** (`workers/verificacao-llm.ts`): a cada 15 min de alerta
+  aberto, um turno de teste em modo simulação (contato "Verificação automática da IA", nada é enviado)
+  nos números afetados. Respondeu → fecha; ainda falha → o texto do alerta passa a dizer o que a
+  verificação viu e quando. Agente desligado no número não é testado e o alerta fica. A trilha está em
+  Acompanhar → Decisões. Subir o modo de volta só depois de `agente:smoke` ok.
 
 ## 2. Reserva ativa
 

@@ -109,7 +109,7 @@ ao normalizar. Tipos ligados ao agente e à operação, com ação no `docs/agen
 
 | Tipo | Origem |
 |---|---|
-| `agente_llm_indisponivel` | política de falha do LLM; fecha no turno bem-sucedido |
+| `agente_llm_indisponivel` | política de falha do LLM; fecha no turno real bem-sucedido ou na verificação automática (turno de teste a cada 15 min, `workers/verificacao-llm.ts`) |
 | `agente_violacao_critica` | regras de qualidade pausaram uma conversa |
 | `agente_qualidade_teto` | teto mensal do juiz no número |
 | `preco_desconhecido` | modelo fora do catálogo `modelo_ia` |

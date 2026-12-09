@@ -534,7 +534,7 @@ export async function conduzirTurnoVendedor(tarefa: Tarefa, deps: DepsTurno): Pr
 
   if (!r.ok) {
     const recado = recadoDaFalha(r.motivo, r.detalhe)
-    const falha = await pipeline.falha.decidir(ctx, { motivo: r.motivo, detalhe: recado, executouFerramentas: (r.rastro?.chamadas.length ?? 0) > 0, estado, tentativas: tarefa.tentativas })
+    const falha = await pipeline.falha.decidir(ctx, { motivo: r.motivo, detalhe: recado, executouFerramentas: (r.rastro?.chamadas.length ?? 0) > 0, estado, tentativas: tarefa.tentativas, prazoEstourado: r.rastro?.parouPor === 'prazo' })
     const rede = avisoPelaRede(falha.avisoCliente, registro.centavosVistos)
     const aviso = await avisarCliente(rede.texto, modo, (texto) => enviar(tenantId, conversaId, texto, null, agora, { ehDisparo: false, marcador: 'agente' }))
     const entrega = falha.acao === 'handoff' && modo === 'autonomo'
