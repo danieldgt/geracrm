@@ -135,7 +135,7 @@ describe('⚠️ Pausa automática de disparo quando a entrega desaba (CAN-06)',
     await dono`DELETE FROM metrica_janela     WHERE tenant_id = ${T}`
     await dono`DELETE FROM alerta             WHERE tenant_id = ${T}`
     await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-               VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'plugzapi', 'Vendas', 'conectado')`
+               VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'waha', 'Vendas', 'conectado')`
   }
 
   it('o alerta novo pausa o disparo, com o número no motivo', async () => {

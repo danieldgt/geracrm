@@ -145,14 +145,14 @@ beforeAll(async () => {
   }
   const cred = cifrar({ token: 'x' })
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
-             VALUES (${T}, ${NAO}, 'whatsapp_nao_oficial', 'plugzapi', 'Não oficial', 'conectando', ${cred}) ON CONFLICT DO NOTHING`
+             VALUES (${T}, ${NAO}, 'whatsapp_nao_oficial', 'waha', 'Não oficial', 'conectando', ${cred}) ON CONFLICT DO NOTHING`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
              VALUES (${T}, ${OF}, 'whatsapp_oficial', 'meta_oficial', 'Oficial', 'conectado',
                      ${cifrar({ phoneNumberId: 'P', token: 't', wabaId: 'W', telefone: '5585900002222' })}) ON CONFLICT DO NOTHING`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
              VALUES (${T}, ${IG}, 'instagram', 'meta_oficial', 'Instagram', 'conectado', ${cred}) ON CONFLICT DO NOTHING`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
-             VALUES (${T2}, ${NAO2}, 'whatsapp_nao_oficial', 'plugzapi', 'Não oficial 2', 'conectando', ${cred}) ON CONFLICT DO NOTHING`
+             VALUES (${T2}, ${NAO2}, 'whatsapp_nao_oficial', 'waha', 'Não oficial 2', 'conectando', ${cred}) ON CONFLICT DO NOTHING`
   for (const [t, c, tel] of [[T, CONTATO, TEL], [T2, CONTATO2, '5585988880202'], [T, CONTATO3, '5585988880203']] as const) {
     await dono`INSERT INTO contato (tenant_id, id, nome, ativo) VALUES (${t}, ${c}, 'Joana Prado', true) ON CONFLICT DO NOTHING`
     await dono`INSERT INTO contato_telefone (tenant_id, contato_id, seq, e164, chave_bloqueio, principal, whatsapp, fonte)

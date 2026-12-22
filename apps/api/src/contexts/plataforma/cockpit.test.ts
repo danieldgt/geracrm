@@ -90,7 +90,7 @@ beforeAll(async () => {
   }
   for (const [t, c] of [[T, CANAL], [TF, CANAL_X], [TF, CANAL_Y], [TV, CANAL_V], [T2, CANAL_2]] as const) {
     await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-               VALUES (${t}, ${c}, 'whatsapp_nao_oficial', 'plugzapi', 'Canal D1', 'conectado')`
+               VALUES (${t}, ${c}, 'whatsapp_nao_oficial', 'waha', 'Canal D1', 'conectado')`
   }
   for (const [t, f, nome] of [[TF, FX, 'Filial X'], [TF, FY, 'Filial Y']] as const) {
     await dono`INSERT INTO filial (tenant_id, id, nome) VALUES (${t}, ${f}, ${nome})`

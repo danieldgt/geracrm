@@ -115,10 +115,10 @@ beforeAll(async () => {
   }
   for (const [canal, nome] of [[CANAL_AUTO, 'Auto'], [CANAL_OFF, 'Off'], [CANAL_RECORTE, 'Recorte'], [CANAL_RESTRITO, 'Restrito']] as const) {
     await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-               VALUES (${T}, ${canal}, 'whatsapp_nao_oficial', 'plugzapi', ${nome}, 'conectado')`
+               VALUES (${T}, ${canal}, 'whatsapp_nao_oficial', 'waha', ${nome}, 'conectado')`
   }
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-             VALUES (${T2}, ${CANAL_T2}, 'whatsapp_nao_oficial', 'plugzapi', 'Vizinha', 'conectado')`
+             VALUES (${T2}, ${CANAL_T2}, 'whatsapp_nao_oficial', 'waha', 'Vizinha', 'conectado')`
   await dono`INSERT INTO agente_config (tenant_id, canal_id, modo, politicas) VALUES (${T}, ${CANAL_AUTO}, 'autonomo', 'Atenda com educação.')`
   await dono`INSERT INTO agente_config (tenant_id, canal_id, modo) VALUES (${T}, ${CANAL_OFF}, 'sombra')`
   // Recorte que NÃO inclui hoje (só amanhã, no fuso do tenant): agora está fora → sombra.

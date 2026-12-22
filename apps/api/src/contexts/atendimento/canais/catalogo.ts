@@ -1,7 +1,7 @@
 import type { EsquemaCredencial } from '@geracrm/conectores'
 import type { TipoCanal } from '@geracrm/shared'
 import type { CapacidadesCanal } from './porta.js'
-import { CAPACIDADES_PLUGZAPI } from './plugzapi.js'
+import { CAPACIDADES_WAHA } from './waha.js'
 
 /**
  * O catálogo de PROVEDORES de canal — a única lista (ADR-021).
@@ -25,6 +25,8 @@ export interface ProvedorCanal {
   readonly capacidades: CapacidadesCanal
   /** ⚠️ Aviso mostrado na tela. Vazio no oficial; o de risco no não-oficial. */
   readonly aviso?: string
+  /** Oferece o código de pareamento como alternativa ao QR. */
+  readonly pareiaPorCodigo?: boolean
 }
 
 const CAP_OFICIAL: CapacidadesCanal = {
@@ -76,29 +78,19 @@ export const CANAIS: readonly ProvedorCanal[] = [
     },
   },
   {
-    codigo: 'plugzapi',
-    nome: 'PlugZapi (não-oficial)',
+    // ⚠️ O caminho não-oficial (ADR-035): serviço nosso, sem instância de
+    //    fornecedor. Não há campo para preencher — o cliente dá um nome e lê o QR.
+    codigo: 'waha',
+    nome: 'WhatsApp por QR (não-oficial)',
     tipo: 'whatsapp_nao_oficial',
     oficial: false,
-    descricao: 'Integra um WhatsApp comum via PlugZapi/Z-API. Funciona sem o registro na Meta.',
-    capacidades: CAPACIDADES_PLUGZAPI,
-    // ⚠️ O aviso que a tela mostra em destaque — nunca silencioso (ADR-021).
+    descricao: 'Conecta um WhatsApp comum lendo um QR code. Funciona sem o registro na Meta.',
+    capacidades: CAPACIDADES_WAHA,
+    pareiaPorCodigo: true,
     aviso:
       'API NÃO-oficial: automatiza um WhatsApp comum. Pode levar ao BANIMENTO do número pela Meta. ' +
       'Use um número que você aceite perder, e prefira o oficial quando o registro sair.',
-    esquemaCredencial: {
-      preRequisito:
-        'Crie a instância no painel do PlugZapi e conecte o celular (leia o QR code). ' +
-        'Pegue os dados em Credenciais e, em Segurança, o Token de segurança da conta.',
-      campos: [
-        { nome: 'instancia', rotulo: 'ID da instância', tipo: 'texto', obrigatorio: true,
-          ajuda: 'Em Credenciais → ID da instância.' },
-        { nome: 'token', rotulo: 'Token da instância', tipo: 'senha', obrigatorio: true,
-          ajuda: 'Em Credenciais → Token da instância.' },
-        { nome: 'clientToken', rotulo: 'Token de segurança (Client-Token)', tipo: 'senha', obrigatorio: true,
-          ajuda: 'Em Segurança → Token de segurança da conta. Obrigatório se a conta o exige.' },
-      ],
-    },
+    esquemaCredencial: { campos: [] },
   },
   {
     codigo: 'instagram_meta',
@@ -152,4 +144,13 @@ export const CANAIS: readonly ProvedorCanal[] = [
 
 export function provedorPorCodigo(codigo: string): ProvedorCanal | undefined {
   return CANAIS.find((c) => c.codigo === codigo)
+}
+
+/**
+ * Os provedores que este AMBIENTE consegue operar. ⚠️ O WAHA depende de um
+ * serviço nosso configurado: oferecer na tela um caminho que não funciona é
+ * pior que não oferecer.
+ */
+export function provedoresDisponiveis(wahaConfigurado: boolean): readonly ProvedorCanal[] {
+  return CANAIS.filter((c) => c.codigo !== 'waha' || wahaConfigurado)
 }

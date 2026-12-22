@@ -58,7 +58,7 @@ describe('ehDataUrl / ehChaveMidia: distinguir upload novo de URL de entrada', (
   it('⚠️ chave nossa é namespaced por tenant; URL do provedor não', () => {
     expect(ehChaveMidia('tenant/6e7a0d00-0000-4000-8000-000000000001/abc.jpg')).toBe(true)
     // URL http do provedor (mídia de ENTRADA) não é chave — passa direto na leitura.
-    expect(ehChaveMidia('https://storage.plugzapi/xyz.jpg')).toBe(false)
+    expect(ehChaveMidia('https://storage.provedor.example/xyz.jpg')).toBe(false)
     expect(ehChaveMidia('data:image/png;base64,AAAA')).toBe(false)
   })
 })

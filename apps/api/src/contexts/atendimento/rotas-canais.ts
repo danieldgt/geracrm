@@ -13,7 +13,8 @@ import { atendePapel, exigirPapel, papeisDoUsuario, type Papel } from '../plataf
 import { registrarMetrica } from '../plataforma/metricas.js'
 import { atorDaRequisicao, garantirUsuarioId } from './rotas-fila.js'
 import { statusAquecimento } from './aquecimento.js'
-import { CANAIS, provedorPorCodigo } from './canais/catalogo.js'
+import { provedorPorCodigo, provedoresDisponiveis } from './canais/catalogo.js'
+import { credencialWaha, lerConfigWaha } from './canais/waha.js'
 import { criarCanal } from './canais/fabrica.js'
 
 /**
@@ -84,13 +85,38 @@ export function ativasSuspensasDe(linha: Record<string, unknown> | null | undefi
   return { desde: new Date(desde).toISOString(), motivo: typeof motivo === 'string' ? motivo : null }
 }
 
+/**
+ * Lê o canal para parear, garantindo a credencial do WAHA.
+ *
+ * ⚠️ Número convertido do fornecedor antigo (migration 0150) chega SEM credencial:
+ * a do WAHA é só a sessão derivada do id, mas é cifrada com a chave da aplicação,
+ * então é aqui — no primeiro pedido de QR ou de código — que ela nasce.
+ */
+async function canalParaParear(tx: Sql, id: string): Promise<{ provedor: string | null; credenciais_cifradas: Buffer | null } | null> {
+  const [l] = await tx<{ provedor: string | null; credenciais_cifradas: Buffer | null }[]>`
+    SELECT provedor, credenciais_cifradas FROM canal_conectado
+     WHERE tenant_id = tenant_atual() AND id = ${id} AND arquivado_em IS NULL`
+  if (!l) return null
+  if (l.provedor === 'waha' && !l.credenciais_cifradas) {
+    const cifrada = cifrar(credencialWaha(id))
+    await tx`
+      UPDATE canal_conectado SET credenciais_cifradas = ${cifrada}
+       WHERE tenant_id = tenant_atual() AND id = ${id} AND credenciais_cifradas IS NULL`
+    return { provedor: l.provedor, credenciais_cifradas: cifrada }
+  }
+  return l
+}
+
 export async function rotasCanais(app: FastifyInstance): Promise<void> {
   // O catálogo de provedores — a tela desenha o formulário daqui.
   app.get('/v1/canais/provedores', { preHandler: exigirTenant }, async () =>
-    CANAIS.map((c) => ({
+    // ⚠️ Só o que este ambiente opera: sem o serviço WAHA configurado, o
+    //    caminho por QR não é oferecido.
+    provedoresDisponiveis(lerConfigWaha() !== null).map((c) => ({
       codigo: c.codigo, nome: c.nome, tipo: c.tipo, oficial: c.oficial,
       descricao: c.descricao, esquemaCredencial: c.esquemaCredencial,
       capacidades: c.capacidades, aviso: c.aviso ?? null,
+      pareiaPorCodigo: c.pareiaPorCodigo ?? false,
     })),
   )
 
@@ -226,6 +252,9 @@ export async function rotasCanais(app: FastifyInstance): Promise<void> {
     if (!validacao.ok) {
       return falha(reply, 422, 'canal.credencial_invalida', 'Confira os campos destacados.', { campos: validacao.erros })
     }
+    if (provedor.codigo === 'waha' && lerConfigWaha() === null) {
+      return falha(reply, 422, 'canal.provedor_indisponivel', 'A conexão por QR não está disponível neste ambiente.')
+    }
 
     // ⚠️ Id de ROTEAMENTO do webhook (em claro), extraído da credencial: o
     //    phone_number_id do WhatsApp / a conta do Instagram. É por ele que o
@@ -235,13 +264,16 @@ export async function rotasCanais(app: FastifyInstance): Promise<void> {
       : provedor.codigo === 'instagram_meta' ? (cred['paginaId'] as string | undefined) : undefined
 
     const id = randomUUID()
+    // ⚠️ No WAHA a credencial não vem do formulário: é o servidor que diz qual
+    //    sessão é a deste canal (derivada do id). Ninguém digita, ninguém erra.
+    const credencial = provedor.codigo === 'waha' ? credencialWaha(id) : (corpo.credencial as Credencial)
     try {
       await req.comTenant(async (tx) => {
         await tx`
           INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel,
                                        credenciais_cifradas, capacidades, estado, identificador_externo)
           VALUES (tenant_atual(), ${id}, ${provedor.tipo}, ${provedor.codigo}, ${corpo.nomeAmigavel!.trim()},
-                  ${cifrar(corpo.credencial as Credencial)},
+                  ${cifrar(credencial)},
                   ${JSON.stringify(provedor.capacidades)}::text::jsonb,
                   -- ⚠️ Nasce 'conectando': conectado é o que o TESTE diz.
                   'conectando', ${identificadorExterno ?? null})
@@ -260,8 +292,8 @@ export async function rotasCanais(app: FastifyInstance): Promise<void> {
   /**
    * EDITAR o número: nome e/ou credencial.
    *
-   * ⚠️ Nasceu de um caso real: um PlugZapi cadastrado com a URL do endpoint no
-   * campo do Client-Token ficava desconectado e não havia como corrigir — só o
+   * ⚠️ Nasceu de um caso real: um número cadastrado com a URL do endpoint no
+   * campo do token ficava desconectado e não havia como corrigir — só o
    * cadastro existia. Credencial que ENTRA e nunca sai (§5.8) não pode
    * significar credencial que nunca muda.
    *
@@ -373,10 +405,11 @@ export async function rotasCanais(app: FastifyInstance): Promise<void> {
     '/v1/canais/:id', { preHandler: exigirTenant },
     async (req, reply) => {
       const r = await req.comTenant(async (tx) => {
-        const [canal] = await tx<{ nome_amigavel: string }[]>`
-          SELECT nome_amigavel FROM canal_conectado
+        const [canal] = await tx<{ nome_amigavel: string; provedor: string | null; credenciais_cifradas: Buffer | null }[]>`
+          SELECT nome_amigavel, provedor, credenciais_cifradas FROM canal_conectado
            WHERE tenant_id = tenant_atual() AND id = ${req.params.id} AND arquivado_em IS NULL`
         if (!canal) return { estado: 'nao_encontrado' as const }
+        const sessao = { provedor: canal.provedor, cred: canal.credenciais_cifradas }
 
         const [uso] = await tx<{ conversas: number; atendimentos: number; campanhas: number }[]>`
           SELECT
@@ -398,16 +431,26 @@ export async function rotasCanais(app: FastifyInstance): Promise<void> {
             atorId, acao: 'canal.arquivado', entidade: 'canal_conectado', entidadeId: req.params.id,
             dados: { nome: canal.nome_amigavel, conversas },
           })
-          return { estado: 'arquivado' as const, conversas }
+          return { estado: 'arquivado' as const, conversas, sessao }
         }
         await auditar(tx, {
           atorId, acao: 'canal.removido', entidade: 'canal_conectado', entidadeId: req.params.id,
           dados: { nome: canal.nome_amigavel },
         })
         await tx`DELETE FROM canal_conectado WHERE tenant_id = tenant_atual() AND id = ${req.params.id}`
-        return { estado: 'removido' as const, conversas: 0 }
+        return { estado: 'removido' as const, conversas: 0, sessao }
       })
       if (r.estado === 'nao_encontrado') return falha(reply, 404, 'canal.nao_encontrado', 'Canal não encontrado.')
+      // ⚠️ DEPOIS do commit e fora da transação (é rede): o número saiu da
+      //    frota, então o aparelho é desconectado no provedor. Best-effort — a
+      //    remoção já valeu; uma sessão que sobrar tem o webhook descartado.
+      if (r.sessao.provedor && r.sessao.cred) {
+        try {
+          await criarCanal(r.sessao.provedor, decifrar(r.sessao.cred)).encerrar?.()
+        } catch (e) {
+          req.log.warn({ erro: e, canalId: req.params.id }, 'não foi possível encerrar a sessão no provedor')
+        }
+      }
       return reply.send({ ok: true, estado: r.estado, conversas: r.conversas })
     },
   )
@@ -435,12 +478,7 @@ export async function rotasCanais(app: FastifyInstance): Promise<void> {
     '/v1/canais/:id/qrcode',
     { preHandler: [exigirTenant, preGarantirUsuario, exigirPapel(...PAPEIS_QUE_PAREIAM)] },
     async (req, reply) => {
-      const canalDb = await req.comTenant(async (tx) => {
-        const [l] = await tx<{ provedor: string | null; credenciais_cifradas: Buffer | null }[]>`
-          SELECT provedor, credenciais_cifradas FROM canal_conectado
-           WHERE tenant_id = tenant_atual() AND id = ${req.params.id} AND arquivado_em IS NULL`
-        return l ?? null
-      })
+      const canalDb = await req.comTenant((tx) => canalParaParear(tx, req.params.id))
       if (!canalDb) return falha(reply, 404, 'canal.nao_encontrado', 'Canal não encontrado.')
       if (!canalDb.credenciais_cifradas || !canalDb.provedor) {
         return falha(reply, 422, 'canal.credencial_ausente', 'Preencha as credenciais antes de reconectar.')
@@ -452,6 +490,33 @@ export async function rotasCanais(app: FastifyInstance): Promise<void> {
       //    ESPERADAS, com motivo nomeado — falha de negócio é retorno tipificado.
       if (!r.ok) return reply.code(409).send({ erro: 'qr.indisponivel', mensagem: r.motivo })
       return reply.send({ imagem: r.imagemDataUrl })
+    },
+  )
+
+  /**
+   * Código de pareamento — a ALTERNATIVA ao QR (o QR é o caminho principal).
+   * Mesma guarda do QR: o código também conecta um aparelho ao número.
+   */
+  app.post<{ Params: { id: string }; Body: { telefone?: string } }>(
+    '/v1/canais/:id/codigo-pareamento',
+    { preHandler: [exigirTenant, preGarantirUsuario, exigirPapel(...PAPEIS_QUE_PAREIAM)] },
+    async (req, reply) => {
+      const telefone = String(req.body?.telefone ?? '').replace(/\D/g, '')
+      if (telefone.length < 10 || telefone.length > 15) {
+        return falha(reply, 422, 'pareamento.telefone_invalido', 'Informe o número com DDI e DDD, só dígitos.', { campo: 'telefone' })
+      }
+      const canalDb = await req.comTenant((tx) => canalParaParear(tx, req.params.id))
+      if (!canalDb) return falha(reply, 404, 'canal.nao_encontrado', 'Canal não encontrado.')
+      if (!canalDb.credenciais_cifradas || !canalDb.provedor) {
+        return falha(reply, 422, 'canal.credencial_ausente', 'Preencha as credenciais antes de conectar.')
+      }
+      const canal = criarCanal(canalDb.provedor, decifrar(canalDb.credenciais_cifradas))
+      if (!canal.codigoPareamento) {
+        return reply.code(409).send({ erro: 'pareamento.sem_codigo', mensagem: 'Este tipo de número só conecta por QR.' })
+      }
+      const r = await canal.codigoPareamento(telefone)
+      if (!r.ok) return reply.code(409).send({ erro: 'pareamento.indisponivel', mensagem: r.motivo })
+      return reply.send({ codigo: r.codigo })
     },
   )
 

@@ -45,7 +45,7 @@ beforeAll(async () => {
              VALUES (${TA}, ${PVA}, ${MODELOA}, 'Varejo') ON CONFLICT DO NOTHING`
   })
   await donoA`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-              VALUES (${TA}, ${CANALA}, 'whatsapp_nao_oficial', 'plugzapi', 'WA', 'conectado') ON CONFLICT DO NOTHING`
+              VALUES (${TA}, ${CANALA}, 'whatsapp_nao_oficial', 'waha', 'WA', 'conectado') ON CONFLICT DO NOTHING`
   await donoA`INSERT INTO contato (tenant_id, id, nome, origem_carga, ativo)
               VALUES (${TA}, ${CONTATOA}, 'Cliente', 'teste', true) ON CONFLICT DO NOTHING`
   await donoA`INSERT INTO conversa (tenant_id, id, canal_id, contato_id, versao)

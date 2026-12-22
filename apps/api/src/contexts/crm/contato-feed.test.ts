@@ -99,7 +99,7 @@ describe('A3 — feed do contato', () => {
                VALUES (${T}, ${randomUUID()}, ${op}, ${etapa!.id}, ${minutos(70)}, ${eu})`
     // Conversa + mensagem COM segredo + auditoria de handoff.
     await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-               VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'plugzapi', 'Canal A3', 'conectado')`
+               VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'waha', 'Canal A3', 'conectado')`
     await dono`INSERT INTO conversa (tenant_id, id, canal_id, contato_id, versao, conduzida_por) VALUES (${T}, ${CONVERSA}, ${CANAL}, ${C}, 0, 'humano')`
     await dono`INSERT INTO mensagem (tenant_id, id, conversa_id, direcao, tipo, conteudo)
                VALUES (${T}, ${randomUUID()}, ${CONVERSA}, 'entrante', 'texto', ${dono.json({ texto: SEGREDO })})`

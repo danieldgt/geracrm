@@ -1029,7 +1029,7 @@ export class InboxPagina implements OnDestroy {
   }
 
   subConversa(t: Thread): string {
-    // Não-oficial (PlugZapi): sem janela de 24h — sempre texto livre.
+    // Não-oficial: sem janela de 24h — sempre texto livre.
     if (!t.exigeJanela24h) return 'WhatsApp não-oficial • texto livre'
     if (t.janela.estado === 'fechada') return 'Janela de 24h fechada'
     const h = Math.max(0, Math.round(t.janela.restanteMs / 3_600_000))

@@ -108,8 +108,8 @@ beforeAll(async () => {
   }
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
              VALUES (${A}, ${OFICIAL}, 'whatsapp_oficial', 'meta_oficial', 'Oficial', 'conectado'),
-                    (${A}, ${NAO_OFICIAL}, 'whatsapp_nao_oficial', 'plugzapi', 'Loja', 'conectado'),
-                    (${B}, ${CANAL_B}, 'whatsapp_nao_oficial', 'plugzapi', 'Loja B', 'conectado') ON CONFLICT DO NOTHING`
+                    (${A}, ${NAO_OFICIAL}, 'whatsapp_nao_oficial', 'waha', 'Loja', 'conectado'),
+                    (${B}, ${CANAL_B}, 'whatsapp_nao_oficial', 'waha', 'Loja B', 'conectado') ON CONFLICT DO NOTHING`
   await dono`INSERT INTO filial (tenant_id, id, nome) VALUES (${A}, ${FILIAL}, 'Matriz') ON CONFLICT DO NOTHING`
   for (const [id, sub, nome] of [[EU, `dev-${A}`, 'Eu'], [ANA, 'sub-p18-ana', 'Ana'], [BIA, 'sub-p18-bia', 'Bia'],
     [GESTOR, 'sub-p18-gestor', 'Gil'], [DONO_CARTEIRA, 'sub-p18-dono', 'Dora'], [ADM, 'sub-p18-adm', 'Adm']] as const) {

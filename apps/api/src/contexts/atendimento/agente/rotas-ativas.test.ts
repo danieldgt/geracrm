@@ -50,7 +50,7 @@ beforeAll(async () => {
   }
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
              VALUES (${A}, ${CANAL}, 'whatsapp_oficial', 'meta_oficial', 'Oficial', 'conectado'),
-                    (${A}, ${SEM_AGENTE}, 'whatsapp_nao_oficial', 'plugzapi', 'Sem agente', 'conectado') ON CONFLICT DO NOTHING`
+                    (${A}, ${SEM_AGENTE}, 'whatsapp_nao_oficial', 'waha', 'Sem agente', 'conectado') ON CONFLICT DO NOTHING`
   await dono`INSERT INTO agente_config (tenant_id, canal_id, ativo, modo, politicas, persona, alcada)
              VALUES (${A}, ${CANAL}, true, 'sombra', 'x', '{"nome":"Lia","loja":"Loja"}'::jsonb, '{}'::jsonb) ON CONFLICT DO NOTHING`
   await dono`INSERT INTO filial (tenant_id, id, nome) VALUES (${A}, ${FILIAL}, 'Matriz') ON CONFLICT DO NOTHING`

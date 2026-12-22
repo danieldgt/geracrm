@@ -484,6 +484,9 @@ server-side**, sem exceção.
 
 ## ADR-021 — Canal dual: oficial (Meta) prioritário, não-oficial (PlugZapi) como opção
 
+> **Atualização (2026-12-22):** o não-oficial passa a ser o WAHA auto-hospedado e o adaptador do
+> PlugZapi foi **removido** — ver **ADR-035**. O texto abaixo fica como registro da decisão original. O canal dual, as capacidades e o aviso de risco seguem valendo.
+
 **Contexto.** O ADR-002 escolheu o WhatsApp Cloud API oficial (Meta) e vetou API não-oficial nas
 Ondas 0–2. O registro na Meta está no caminho crítico e trava a operação. O mercado — Tailor e
 concorrentes — opera com **os dois caminhos**: oficial como prioridade, não-oficial (Z-API/PlugZapi)
@@ -1014,3 +1017,57 @@ colunas novas em `atendimento`) e não muda o fluxo atual de transferência.
 - **Roteamento e reserva ficam dormentes no modo fundador** (tenant sem admin atribuído, `papel.ts`):
   todos valem admin, então ninguém é barrado pela reserva, e sem papéis em `usuario_filial` não há
   gestor para rotear. O SLA, o cronômetro e o aviso funcionam igual.
+
+## ADR-035 — Não-oficial auto-hospedado: WAHA no lugar do PlugZapi
+
+**Data:** 2026-12-22. **Altera** o ADR-021 (o não-oficial deixa de depender de fornecedor) e **cumpre a
+ressalva** do ADR-003 ("se voltar, entra como módulo isolado com infraestrutura própria"). O estudo
+`docs/estudo-canal-baileys.md` fica como plano B.
+
+**Contexto.** O não-oficial chegava por um fornecedor (PlugZapi/Z-API) a R$ 250 por número/mês, com a
+instância no contrato da Drezz — o cliente não conseguia conectar um número sozinho. O estudo de
+setembro avaliou trazer o protocolo para dentro com Baileys e concluiu que o custo real é assumir o ciclo
+de vida da sessão (reconexão, sessão corrompida, watchdog): um subsistema de 3.000–3.500 linhas.
+
+**Decisão (do dono, 2026-12-22).** O caminho não-oficial passa a ser o **WAHA** (`devlikeapro/waha`,
+Apache-2.0, motor GOWS/whatsmeow), rodando como **serviço nosso** (`geracrm-waha`) na rede privada. O
+adaptador do PlugZapi foi **removido do código no mesmo dia** (catálogo, fábrica, webhook e script de
+validação): não há dois caminhos não-oficiais.
+
+- **Números que estavam no fornecedor antigo** viram números WAHA pela migration `0150`: mesmo canal
+  (conversas, campanhas e agente continuam ligados), credencial antiga apagada, estado `desconectado`
+  e um alerta crítico por conta. ⚠️ A sessão não é transportável: **cada número precisa ler o QR de
+  novo** em Números, e fica sem enviar nem receber até lá. O deploy desta mudança é o momento do corte.
+
+- **A porta não muda.** O WAHA fala HTTP e webhook, como o fornecedor antigo: entra como o adaptador `CanalWaha`
+  e o provedor `waha` no catálogo. A API continua stateless — quem tem socket e sessão é o serviço.
+- **Sem credencial do cliente.** A "credencial" do cofre é só o nome da sessão, derivado do `canal_id`
+  pelo servidor. Endereço e chave do serviço vêm do ambiente (`WAHA_URL`, `WAHA_CHAVE`,
+  `WAHA_WEBHOOK_BASE`, `WAHA_HMAC_SEGREDO`). Sem elas, o provedor não é oferecido na tela.
+- **O isolamento por tenant é nosso.** O WAHA não conhece tenant e uma chave abre todas as sessões.
+  Por isso: serviço sem domínio público, sessão derivada do canal, webhook assinado (HMAC-SHA512) com
+  chave **por canal**, e conferência de que o evento é da sessão daquele canal.
+- **Queda avisada em segundos.** O `session.status` do webhook atualiza o estado do número e abre ou
+  fecha o alerta sem esperar a passada de 5 min do vigia — que continua como rede de segurança.
+- **Pareamento: QR é o principal; código é a alternativa** (`POST /v1/canais/:id/codigo-pareamento`),
+  os dois só para admin.
+- **Trocar de motor é configuração.** Se o whatsmeow quebrar numa mudança do WhatsApp, o WAHA roda
+  sobre Baileys ou navegador; a imagem fica com a versão fixada.
+
+**O que não muda.** O risco de banimento é o do protocolo, igual ao de antes: o aviso do ADR-021
+continua obrigatório e o provedor declara `riscoBanimento`. Uma réplica do serviço, sempre: duas com a
+mesma sessão se derrubam.
+
+**Pendências, antes de cliente pagante neste caminho.**
+1. A sessão do WhatsApp fica no volume do WAHA, **fora do nosso cofre e do RLS**. Aceito para
+   dogfooding; precisa de decisão explícita (cifrar o volume, Postgres dedicado, ou Baileys direto).
+2. `message`, `message.ack` e a resposta do envio foram escritos a partir do código-fonte do WAHA.
+   Falta a **validação ao vivo** com número pareado — inclusive remetente `@lid`, apagar e editar.
+3. Critério de parada do estudo, mantido: 30 dias com número real; se cair mais de duas vezes por
+   semana sem causa externa, o resultado é "o fornecedor fazia isso melhor".
+4. Campanha por este caminho só depois dos 30 dias, com o ritmo por número (`INV-23`).
+
+**Operação.** Serviço `geracrm-waha` (imagem `devlikeapro/waha:gows-<versão>`, volume em
+`/app/.sessions`, painel e swagger desligados). A API precisa alcançá-lo em `WAHA_URL` e ele precisa
+alcançar a API em `WAHA_WEBHOOK_BASE`. Atualizar o WAHA reinicia as sessões (voltam sozinhas); deploy
+da API não toca nelas.

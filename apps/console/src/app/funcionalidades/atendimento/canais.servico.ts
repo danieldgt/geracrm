@@ -13,6 +13,8 @@ export interface ProvedorCanal {
   readonly esquemaCredencial: EsquemaCredencial
   readonly capacidades: { janela24h: boolean; aceitaTemplate: boolean; riscoBanimento: boolean; textoLivreSempre: boolean }
   readonly aviso: string | null
+  /** O provedor aceita conectar por código, além do QR. */
+  readonly pareiaPorCodigo?: boolean
 }
 
 export interface Canal {

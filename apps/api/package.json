@@ -18,7 +18,6 @@
     "test": "vitest run",
     "e2e": "vitest run --config vitest.e2e.config.ts",
     "lint": "oxlint src e2e",
-    "plugzapi:validar": "tsx src/contexts/atendimento/canais/plugzapi-validar.ts",
     "agente:smoke": "tsx --env-file-if-exists=../../.env src/contexts/atendimento/agente/evals/smoke.ts",
     "agente:avaliar": "tsx --env-file-if-exists=../../.env src/contexts/atendimento/agente/evals/avaliar.ts",
     "agente:medir-prefixo": "tsx --env-file-if-exists=../../.env src/contexts/atendimento/agente/evals/medir-prefixo.ts"

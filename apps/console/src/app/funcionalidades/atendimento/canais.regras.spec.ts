@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   abrirAvancado, avisoDeRemocao, classificarFalhaDeCarga, corpoDaApi, idadeVerificacao, intervaloDePolling,
-  mensagemFalhaQr, mudancasDaEdicao, POLL_LENTO_MS, POLL_RAPIDO_MS, rotuloModoAgente, seloRestricaoModo, TETO_CONECTANDO_MS, verificacaoAtrasada,
+  mensagemFalhaCodigo, mensagemFalhaQr, mudancasDaEdicao, telefoneParaCodigo, POLL_LENTO_MS, POLL_RAPIDO_MS, rotuloModoAgente, seloRestricaoModo, TETO_CONECTANDO_MS, verificacaoAtrasada,
 } from './canais.regras.js'
 
 /**
@@ -237,5 +237,29 @@ describe('Selo de restrição do modo (modo efetivo na lista)', () => {
     expect(seloRestricaoModo('recorte', 'autonomo')).toMatchObject({ rotulo: 'fora do recorte' })
     expect(seloRestricaoModo('numero', 'assistido')).toBeNull()
     expect(seloRestricaoModo(undefined, undefined)).toBeNull()
+  })
+})
+
+describe('Código de pareamento (alternativa ao QR)', () => {
+  it('aceita o número com DDI e DDD em qualquer formatação, e devolve só dígitos', () => {
+    expect(telefoneParaCodigo('+55 (85) 99999-0000')).toBe('5585999990000')
+    expect(telefoneParaCodigo('558599990000')).toBe('558599990000')
+  })
+
+  it('sem DDI, ou curto demais, ainda não dá para pedir o código', () => {
+    expect(telefoneParaCodigo('85999990000')).toBeNull()
+    expect(telefoneParaCodigo('')).toBeNull()
+    expect(telefoneParaCodigo('5585999990000123456')).toBeNull()
+  })
+
+  it('409 e 422 mostram o motivo do servidor; 403 diz a quem pedir', () => {
+    expect(mensagemFalhaCodigo(409, 'Este tipo de número só conecta por QR.')).toBe('Este tipo de número só conecta por QR.')
+    expect(mensagemFalhaCodigo(422, 'Informe o número com DDI e DDD, só dígitos.')).toContain('DDI')
+    expect(mensagemFalhaCodigo(403)).toContain('administrador')
+  })
+
+  it('servidor fora é dito como servidor fora; o resto aponta o QR como saída', () => {
+    expect(mensagemFalhaCodigo(0)).toContain('indisponível')
+    expect(mensagemFalhaCodigo(500)).toContain('QR')
   })
 })

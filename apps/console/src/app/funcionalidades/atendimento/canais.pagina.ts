@@ -11,8 +11,8 @@ import {
   type ColunaTabela, type LinhaTabela, type OpcaoSelect, type TomStat,
 } from '../../compartilhado/ui/index.js'
 import {
-  abrirAvancado, avisoDeRemocao, corpoDaApi, idadeVerificacao, intervaloDePolling, mensagemFalhaQr, mudancasDaEdicao,
-  POLL_RAPIDO_MS, rotuloModoAgente, seloRestricaoModo, verificacaoAtrasada,
+  abrirAvancado, avisoDeRemocao, corpoDaApi, idadeVerificacao, intervaloDePolling, mensagemFalhaCodigo, mensagemFalhaQr,
+  mudancasDaEdicao, POLL_RAPIDO_MS, rotuloModoAgente, seloRestricaoModo, telefoneParaCodigo, verificacaoAtrasada,
 } from './canais.regras.js'
 
 /** ⚠️ O QR do fornecedor expira em segundos; 20s renova ANTES de morrer. */
@@ -21,7 +21,7 @@ const SEGUNDOS_QR = 20
 const MAX_RENOVACOES = 9
 
 /**
- * Cadastro de celular / canal — Meta (oficial) e não-oficiais (PlugZapi + futuros).
+ * Cadastro de celular / canal — Meta (oficial) e não-oficial (WhatsApp comum por QR).
  *
  * Padrão Lista (L) com cadastro em modal (M): a frota é uma tabela; o QR de
  * reconexão e o cadastro abrem em `ui-modal`; a confirmação de remoção também.
@@ -86,7 +86,7 @@ const MAX_RENOVACOES = 9
           }
           @if (servico.vazio()) {
             <ui-estado titulo="Nenhum número conectado"
-              descricao="Conecte um número oficial (Meta) ou não-oficial (PlugZapi) para começar a conversar.">
+              descricao="Conecte um número oficial (Meta) ou um WhatsApp comum por QR para começar a conversar.">
               <button type="button" class="btn btn--secundario" (click)="abrir()">Conectar meu primeiro número</button>
             </ui-estado>
           } @else {
@@ -242,6 +242,30 @@ const MAX_RENOVACOES = 9
         } @else {
           <ui-esqueleto altura="240px" />
         }
+        <!-- O QR é o caminho principal; o código é a saída para quem não consegue
+             apontar a câmera (o WhatsApp está no mesmo aparelho, câmera ruim). -->
+        @if (aceitaCodigo(id)) {
+          <details class="por-codigo">
+            <summary>Conectar com código, sem câmera</summary>
+            @if (codigo().valor; as valor) {
+              <p class="codigo txt-dados" aria-live="polite">{{ valor }}</p>
+              <p class="passos">
+                No celular deste número: <strong>WhatsApp → Aparelhos conectados → Conectar aparelho →
+                Conectar com número de telefone</strong>, e digite o código.
+              </p>
+            } @else {
+              <div class="linha-codigo">
+                <ui-campo rotulo="Número deste WhatsApp" placeholder="55 85 99999-0000" tipo="tel"
+                  dica="Com o 55 e o DDD." [valor]="codigo().telefone" (valorChange)="telefoneDoCodigoMudou($event)"
+                  [erro]="codigo().erro ?? null" />
+                <button type="button" class="btn btn--secundario" (click)="gerarCodigo(id)"
+                  [disabled]="codigo().gerando || !telefoneValido()">
+                  {{ codigo().gerando ? 'Gerando…' : 'Gerar código' }}
+                </button>
+              </div>
+            }
+          </details>
+        }
       }
       <div rodape>
         <button type="button" class="btn btn--secundario" (click)="fecharQr()">Fechar</button>
@@ -285,6 +309,12 @@ const MAX_RENOVACOES = 9
             <!-- ⚠️ No OFICIAL a credencial é MESMO do cliente: o App e a WABA são dele. -->
             <app-formulario-credencial [esquema]="p.esquemaCredencial" [erros]="erros()"
                                        (mudou)="credencialMudou($event)" />
+          } @else if (p.esquemaCredencial.campos.length === 0) {
+            <!-- Número por QR: não há credencial. O cadastro é o nome; o QR vem em seguida. -->
+            <p class="nota-equipe">
+              Não há nada para preencher além do nome. Ao salvar, o QR aparece: tenha em mãos
+              o celular deste WhatsApp para ler o código.
+            </p>
           } @else {
             <!-- ⚠️ No NÃO-OFICIAL a instância pertence ao contrato da DREZZ com o
                  fornecedor. O cliente não tem instância nem token: o caminho dele é
@@ -311,7 +341,7 @@ const MAX_RENOVACOES = 9
       <div rodape>
         <button type="button" class="btn btn--secundario" (click)="fechar()">Cancelar</button>
         <button type="button" class="btn btn--primario" (click)="salvar()" [disabled]="salvando()">
-          {{ salvando() ? 'Salvando…' : editando()?.id ? 'Salvar alterações' : 'Salvar e testar' }}
+          {{ salvando() ? 'Salvando…' : editando()?.id ? 'Salvar alterações' : semCredencial() ? 'Salvar e ler o QR' : 'Salvar e testar' }}
         </button>
       </div>
     </ui-modal>
@@ -388,6 +418,12 @@ const MAX_RENOVACOES = 9
     /* tabular-nums: sem isso o contador "pula" a cada dígito e a tela treme. */
     .qr .relogio { font-family: var(--tipografia-familia-dados); font-variant-numeric: tabular-nums; color: var(--texto-secundario); }
     .qr .relogio.urgente { color: var(--erro); }
+    .por-codigo { margin-top: var(--espacamento-4); }
+    .por-codigo summary { cursor: pointer; font-size: 13px; color: var(--acao); }
+    .por-codigo .linha-codigo { display: flex; flex-wrap: wrap; align-items: end; gap: var(--espacamento-3); margin-top: var(--espacamento-3); }
+    .por-codigo .linha-codigo ui-campo { flex: 1 1 200px; min-width: 0; }
+    .por-codigo .codigo { margin: var(--espacamento-3) 0 var(--espacamento-2); font-size: 28px; letter-spacing: 0.12em; text-align: center; color: var(--texto); }
+    .por-codigo .passos { margin: 0; font-size: 13px; color: var(--texto); }
   `,
 })
 export class CanaisPagina implements OnInit, OnDestroy {
@@ -437,8 +473,46 @@ export class CanaisPagina implements OnInit, OnDestroy {
   /** Canal cujo QR está no modal de reconexão; `null` = modal fechado. */
   readonly qrCanalId = signal<string | null>(null)
 
+  /** O código de pareamento do modal aberto — alternativa ao QR. Nunca guardado além do modal. */
+  readonly codigo = signal<{ telefone: string; gerando: boolean; valor?: string; erro?: string }>({ telefone: '', gerando: false })
+  readonly telefoneValido = computed(() => telefoneParaCodigo(this.codigo().telefone) !== null)
+  /** O formulário aberto é de um provedor sem credencial (número por QR). */
+  readonly semCredencial = computed(() => {
+    const p = this.provedorAtual()
+    return !!p && !p.oficial && p.esquemaCredencial.campos.length === 0
+  })
+
+  aceitaCodigo(canalId: string): boolean {
+    const provedor = this.servico.canais().find((c) => c.id === canalId)?.provedor
+    return this.servico.provedores().find((p) => p.codigo === provedor)?.pareiaPorCodigo === true
+  }
+  telefoneDoCodigoMudou(telefone: string): void { this.codigo.set({ telefone, gerando: false }) }
+
+  async gerarCodigo(canalId: string): Promise<void> {
+    const telefone = telefoneParaCodigo(this.codigo().telefone)
+    if (!telefone) return
+    this.codigo.update((c) => ({ telefone: c.telefone, gerando: true }))
+    try {
+      const r = await firstValueFrom(
+        this.#http.post<{ codigo: string }>(`/v1/canais/${canalId}/codigo-pareamento`, { telefone }))
+      // Modal fechado enquanto a resposta vinha: o código não tem onde aparecer.
+      if (this.qrCanalId() !== canalId) return
+      this.codigo.update((c) => ({ telefone: c.telefone, gerando: false, valor: r.codigo }))
+      // A leitura do código, como a do QR, não avisa ninguém: a sessão de
+      // pareamento segue perguntando até conectar.
+      if (!this.#timers.has(canalId)) this.#abrirSessaoPareamento(canalId)
+    } catch (e) {
+      const erro = e instanceof HttpErrorResponse
+        ? mensagemFalhaCodigo(e.status, typeof (e.error as { mensagem?: unknown } | null)?.mensagem === 'string'
+          ? (e.error as { mensagem: string }).mensagem : null, corpoDaApi(e.error))
+        : mensagemFalhaCodigo(0, null, false)
+      this.codigo.update((c) => ({ telefone: c.telefone, gerando: false, erro }))
+    }
+  }
+
   /** Abre o modal de QR e busca o primeiro código. */
   abrirQr(canalId: string): void {
+    this.codigo.set({ telefone: '', gerando: false })
     this.qrCanalId.set(canalId)
     void this.pedirQr(canalId)
   }
@@ -623,9 +697,13 @@ export class CanaisPagina implements OnInit, OnDestroy {
         if (!r.erro.detalhe?.campos && !r.erro.detalhe?.campo) this.erroGeral.set(r.erro.mensagem)
         return
       }
+      const lerQr = this.semCredencial()
       this.editando.set(null); this.limpar()
       // Salvar e testar num gesto só — salvar sem testar deixa achando que conectou.
       await this.testar({ id: r.id } as Canal)
+      // Número por QR: o cadastro só termina com o aparelho pareado, então o QR
+      // abre em seguida em vez de esperar a pessoa achar o botão na tabela.
+      if (lerQr) this.abrirQr(r.id)
     } finally {
       this.salvando.set(false)
     }
@@ -672,7 +750,9 @@ export class CanaisPagina implements OnInit, OnDestroy {
       segundos++
 
       // QR fechado (pareou, fechou o modal, trocou de tela): o relógio morre junto.
-      if (!this.qr()[canalId]?.imagem) { this.#encerrarSessao(canalId); return }
+      // …a não ser que haja um código de pareamento na tela esperando ser digitado.
+      const esperandoCodigo = this.qrCanalId() === canalId && !!this.codigo().valor
+      if (!this.qr()[canalId]?.imagem && !esperandoCodigo) { this.#encerrarSessao(canalId); return }
 
       this.restante.update((a) => ({
         ...a, [canalId]: SEGUNDOS_QR - (segundos % SEGUNDOS_QR),

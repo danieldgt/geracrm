@@ -93,7 +93,7 @@ beforeAll(async () => {
              VALUES (${T}, ${PV}, ${MODELO}, 'Varejo') ON CONFLICT DO NOTHING`
   })
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-             VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'plugzapi', 'Vendas', 'conectado')
+             VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'waha', 'Vendas', 'conectado')
              ON CONFLICT DO NOTHING`
   for (const [i, c] of CONTATOS.entries()) {
     await dono`INSERT INTO contato (tenant_id, id, nome) VALUES (${T}, ${c}, ${'Cliente ' + i}) ON CONFLICT DO NOTHING`

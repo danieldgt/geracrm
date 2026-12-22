@@ -502,7 +502,7 @@ flowchart TB
 
 ```mermaid
 flowchart TD
-  W[Webhook Meta / PlugZapi] -->|tx: mensagem + agente_tarefa| Q[(agente_tarefa<br/>1 pendente por conversa<br/>debounce 3 s)]
+  W[Webhook Meta / WAHA] -->|tx: mensagem + agente_tarefa| Q[(agente_tarefa<br/>1 pendente por conversa<br/>debounce 3 s)]
   W -->|200 em < 300 ms| X((fim))
   K[workers/agente.ts<br/>1 s, FOR UPDATE SKIP LOCKED] --> Q
   Q --> P{Portão<br/>modo · humano assumiu · ausência · teto · orçamento}

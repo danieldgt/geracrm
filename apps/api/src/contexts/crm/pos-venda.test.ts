@@ -109,11 +109,11 @@ beforeAll(async () => {
   }
   const cred = cifrar({ token: 'x' })
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
-             VALUES (${T}, ${NAO}, 'whatsapp_nao_oficial', 'plugzapi', 'Não oficial', 'conectado', ${cred}) ON CONFLICT DO NOTHING`
+             VALUES (${T}, ${NAO}, 'whatsapp_nao_oficial', 'waha', 'Não oficial', 'conectado', ${cred}) ON CONFLICT DO NOTHING`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
              VALUES (${T}, ${OF}, 'whatsapp_oficial', 'meta_oficial', 'Oficial', 'conectado', ${cred}) ON CONFLICT DO NOTHING`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
-             VALUES (${T2}, ${NAO2}, 'whatsapp_nao_oficial', 'plugzapi', 'Não oficial 2', 'conectado', ${cred}) ON CONFLICT DO NOTHING`
+             VALUES (${T2}, ${NAO2}, 'whatsapp_nao_oficial', 'waha', 'Não oficial 2', 'conectado', ${cred}) ON CONFLICT DO NOTHING`
   for (const [t, c, tel, conv, canal] of [
     [T, CONTATO, TEL, CONV, NAO], [T, CONTATO_OF, TEL_OF, CONV_OF, OF], [T2, CONTATO2, TEL2, CONV2, NAO2],
   ] as const) {

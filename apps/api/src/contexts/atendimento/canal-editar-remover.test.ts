@@ -10,9 +10,9 @@ import { sincronizarRoteamentoMeta } from '../../workers/pos-ingestao.js'
 /**
  * Editar e remover número (0083).
  *
- * ⚠️ O buraco que isto fecha: cadastro errado era PERMANENTE. Um PlugZapi com a
- * URL do endpoint colada no campo do Client-Token ficava desconectado, sem rota
- * nem botão que corrigisse ou tirasse da frota.
+ * ⚠️ O buraco que isto fecha: cadastro errado era PERMANENTE. Um número com a
+ * URL do endpoint colada no campo do token ficava desconectado, sem rota nem
+ * botão que corrigisse ou tirasse da frota.
  *
  * ⚠️ Fixtures exclusivas deste arquivo (a suíte roda em paralelo contra o mesmo
  * banco): tenant, plano e modelo têm nome próprio.
@@ -25,7 +25,7 @@ const PLANO = 'ce70a000-3333-4000-8000-000000000001'
 const MODELO = 'ce70a000-4444-4000-8000-000000000001'
 const CONTATO = 'ce70a000-6666-4000-8000-000000000001'
 
-const CRED = { instancia: 'INST-1', token: 'TOK-1', clientToken: 'CLIENT-1' }
+const CRED = { telefone: '5585900002222', wabaId: 'WABA-ED-1', phoneNumberId: 'PHONE-ED-1', token: 'TOK-1' }
 
 const dono = postgres(process.env.DATABASE_ADMIN_URL!, { max: 2, onnotice: () => {} })
 let app: FastifyInstance
@@ -33,11 +33,11 @@ let app: FastifyInstance
 const chamar = (method: 'PUT' | 'DELETE' | 'GET', url: string, payload?: unknown, tenant = T) =>
   app.inject({ method, url, headers: { 'x-tenant-id': tenant }, ...(payload ? { payload } : {}) })
 
-/** Cria um canal PlugZapi com credencial cifrada pela própria API (POST /v1/canais). */
+/** Cria um canal oficial com credencial cifrada pela própria API (POST /v1/canais). */
 async function criarCanal(nome: string, cred: Record<string, string> = CRED): Promise<string> {
   const r = await app.inject({
     method: 'POST', url: '/v1/canais', headers: { 'x-tenant-id': T },
-    payload: { provedor: 'plugzapi', nomeAmigavel: nome, credencial: cred },
+    payload: { provedor: 'meta_oficial', nomeAmigavel: nome, credencial: cred },
   })
   expect(r.statusCode).toBe(201)
   return (r.json() as { id: string }).id
@@ -88,14 +88,14 @@ async function credencialDe(id: string): Promise<Record<string, string>> {
 
 describe('Editar número', () => {
   it('dado um campo de credencial errado, quando corrijo só ele, então os outros são mantidos', async () => {
-    // O caso real: Client-Token com a URL do endpoint no lugar do token.
-    const id = await criarCanal('Wpp errado', { ...CRED, clientToken: 'https://api.plugzapi.com.br/instances/x/token/y/send-text' })
+    // O caso real: a URL do endpoint colada no lugar do token.
+    const id = await criarCanal('Wpp errado', { ...CRED, token: 'https://provedor.example/instances/x/token/y/send-text' })
 
-    const r = await chamar('PUT', `/v1/canais/${id}`, { credencial: { clientToken: 'CLIENT-CERTO' } })
+    const r = await chamar('PUT', `/v1/canais/${id}`, { credencial: { token: 'TOK-CERTO' } })
 
     expect(r.statusCode).toBe(200)
     expect(r.json()).toMatchObject({ ok: true, credencialTrocada: true })
-    expect(await credencialDe(id)).toEqual({ ...CRED, clientToken: 'CLIENT-CERTO' })
+    expect(await credencialDe(id)).toEqual({ ...CRED, token: 'TOK-CERTO' })
   })
 
   it('dado que troquei a credencial, então o canal volta a "conectando" e perde o carimbo', async () => {

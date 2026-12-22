@@ -148,6 +148,45 @@ export async function vigiarConexaoCanais(
 }
 
 /**
+ * Aplica uma mudança de conexão que o PROVEDOR avisou (webhook), sem esperar a
+ * passada de 5 min. Mesmas regras do vigia: `suspenso` é decisão humana e não é
+ * sobrescrito; o alerta só abre para quem estava de pé; fechar é idempotente.
+ *
+ * ⚠️ Canal `conectando` que recebe "caiu" fica como está: é o pareamento em
+ * curso (QR que expirou), não um número que parou de atender.
+ */
+export async function aplicarConexaoObservada(
+  tx: Sql, tenantId: string, canalId: string,
+  observado: { readonly conectado: boolean; readonly detalhe?: string | undefined }, agora: Date,
+): Promise<'conectou' | 'caiu' | 'sem_mudanca'> {
+  const [c] = await tx<{ estado: string; nome_amigavel: string | null }[]>`
+    SELECT estado, nome_amigavel FROM canal_conectado
+     WHERE tenant_id = ${tenantId} AND id = ${canalId} AND arquivado_em IS NULL
+       FOR UPDATE`
+  if (!c || c.estado === 'suspenso') return 'sem_mudanca'
+
+  if (observado.conectado) {
+    await tx`
+      UPDATE canal_conectado SET estado = 'conectado', ultimo_erro = NULL, verificado_em = ${agora}
+       WHERE tenant_id = ${tenantId} AND id = ${canalId}`
+    // ⚠️ O alerta é um por tenant: só fecha se nenhum OUTRO número segue caído.
+    const [outro] = await tx<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM canal_conectado
+       WHERE tenant_id = ${tenantId} AND id <> ${canalId} AND estado = 'desconectado' AND arquivado_em IS NULL`
+    if ((outro?.n ?? 0) === 0) await resolverAlerta(tx, tenantId, agora)
+    return c.estado === 'conectado' ? 'sem_mudanca' : 'conectou'
+  }
+
+  if (c.estado !== 'conectado' && c.estado !== 'degradado') return 'sem_mudanca'
+  await tx`
+    UPDATE canal_conectado
+       SET estado = 'desconectado', ultimo_erro = ${observado.detalhe ?? 'sessão caiu'}, verificado_em = ${agora}
+     WHERE tenant_id = ${tenantId} AND id = ${canalId}`
+  await abrirAlerta(tx, tenantId, c.nome_amigavel, observado.detalhe ?? null)
+  return 'caiu'
+}
+
+/**
  * ⚠️ Severidade CRÍTICA, sem hesitar: número fora do ar não é degradação, é o
  * produto parado. E o evento no outbox faz a faixa de alerta acender na tela de
  * quem estiver com o console aberto — que é onde a notícia precisa chegar.
@@ -157,7 +196,7 @@ async function abrirAlerta(
 ): Promise<void> {
   const numero = nome ? ` (${nome})` : ''
   const mensagem = `WhatsApp desconectado${numero}: o número não envia nem recebe. `
-    + `Releia o QR code no painel do provedor para reconectar.`
+    + `Releia o QR code em Números para reconectar.`
     + (detalhe ? ` Detalhe: ${detalhe}` : '')
 
   const nova = await sql<{ id: string }[]>`

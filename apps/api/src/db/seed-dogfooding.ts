@@ -1,10 +1,11 @@
 import postgres from 'postgres'
 import { cifrar } from '../contexts/integracao/cofre.js'
+import { credencialWaha } from '../contexts/atendimento/canais/waha.js'
 
 /**
- * Seed do tenant + canal de DOGFOODING — para o webhook do PlugZapi resolver
- * numa base recém-migrada (senão `tenant_do_canal()` volta vazio e o webhook
- * responde 404).
+ * Seed do tenant + canal de DOGFOODING — para o webhook do canal resolver
+ * numa base recém-migrada (senão `tenant_do_canal()` volta vazio e o evento
+ * é descartado).
  *
  * ⚠️ Só roda com SEED_DOGFOODING=on. NÃO é dado de cliente — é o nosso ambiente
  * de validação. Usa DATABASE_ADMIN_URL (dono): superusuário ignora RLS e pode
@@ -41,22 +42,12 @@ try {
              VALUES (${T}, ${PV}, ${MODELO}, 'Varejo') ON CONFLICT DO NOTHING`
   })
 
-  await sql`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-            VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'plugzapi', 'WhatsApp PlugZapi (teste)', 'conectado')
+  // Canal WAHA (ADR-035): a credencial é só a sessão derivada do id — nada vem
+  // por env. Nasce 'conectando': conectado é o que o pareamento por QR diz.
+  await sql`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
+            VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'waha', 'WhatsApp (teste)', 'conectando',
+                    ${cifrar(credencialWaha(CANAL))})
             ON CONFLICT DO NOTHING`
-
-  // Credenciais do canal (cifradas) — só quando vêm por env. ⚠️ ENTRAM e nunca
-  // saem em claro; é o cofre (CREDENCIAL_CHAVE do ambiente) que cifra.
-  const inst = process.env.GERACRM_PLUGZAPI_INSTANCIA
-  const tok = process.env.GERACRM_PLUGZAPI_TOKEN
-  const clientToken = process.env.GERACRM_PLUGZAPI_CLIENTTOKEN
-  if (inst && tok) {
-    const cifrado = cifrar({ instancia: inst, token: tok, ...(clientToken ? { clientToken } : {}) })
-    await sql`
-      UPDATE canal_conectado SET credenciais_cifradas = ${cifrado}, estado = 'conectado'
-       WHERE tenant_id = ${T} AND id = ${CANAL}`
-    console.log('seed-dogfooding: credenciais do canal PlugZapi gravadas (cifradas)')
-  }
 
   const [c] = await sql<{ tenant_id: string; estado: string }[]>`
     SELECT tenant_id, estado FROM tenant_do_canal(${CANAL}::uuid)`

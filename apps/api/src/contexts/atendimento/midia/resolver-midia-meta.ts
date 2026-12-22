@@ -1,7 +1,7 @@
 import { comTenantServico } from '../../../db/index.js'
 import type { MidiaExterna } from '../ingestao-mensagem.js'
 import { subirMidia } from './armazenamento.js'
-import { baixarMidiaDeEntrada, ehReferenciaMeta, type DepsBaixar } from './baixar-entrada.js'
+import { baixarMidiaDeEntrada, referenciaDeAdaptador, type DepsBaixar } from './baixar-entrada.js'
 
 /**
  * Resolve a mídia de ENTRADA do canal OFICIAL: o webhook guardou só o
@@ -20,7 +20,8 @@ export interface DepsResolverMidia extends DepsBaixar {
 export async function resolverMidiaMeta(
   tenantId: string, canalId: string, m: MidiaExterna, deps: DepsResolverMidia = {},
 ): Promise<boolean> {
-  if (!ehReferenciaMeta(m.url)) return false
+  // Vale para toda mídia que só o adaptador baixa: `meta:media:` e `waha:media:`.
+  if (referenciaDeAdaptador(m.url) === null) return false
   const baixada = await baixarMidiaDeEntrada(tenantId, canalId, m.url, m.mime, deps)
   if (!baixada) return false
 
