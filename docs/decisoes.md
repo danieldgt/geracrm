@@ -484,8 +484,8 @@ server-side**, sem exceção.
 
 ## ADR-021 — Canal dual: oficial (Meta) prioritário, não-oficial (PlugZapi) como opção
 
-> **Atualização (2026-12-22):** o não-oficial passa a ser o WAHA auto-hospedado e o PlugZapi vira
-> legado — ver **ADR-035**. O canal dual, as capacidades e o aviso de risco seguem valendo.
+> **Atualização (2026-12-22):** o não-oficial passa a ser o WAHA auto-hospedado e o adaptador do
+> PlugZapi foi **removido** — ver **ADR-035**. O texto abaixo fica como registro da decisão original. O canal dual, as capacidades e o aviso de risco seguem valendo.
 
 **Contexto.** O ADR-002 escolheu o WhatsApp Cloud API oficial (Meta) e vetou API não-oficial nas
 Ondas 0–2. O registro na Meta está no caminho crítico e trava a operação. O mercado — Tailor e
@@ -1031,9 +1031,15 @@ de vida da sessão (reconexão, sessão corrompida, watchdog): um subsistema de 
 
 **Decisão (do dono, 2026-12-22).** O caminho não-oficial passa a ser o **WAHA** (`devlikeapro/waha`,
 Apache-2.0, motor GOWS/whatsmeow), rodando como **serviço nosso** (`geracrm-waha`) na rede privada. O
-PlugZapi vira legado e sai depois que o WAHA se provar.
+adaptador do PlugZapi foi **removido do código no mesmo dia** (catálogo, fábrica, webhook e script de
+validação): não há dois caminhos não-oficiais.
 
-- **A porta não muda.** O WAHA fala HTTP e webhook, como o PlugZapi: entra como o adaptador `CanalWaha`
+- **Números que estavam no fornecedor antigo** viram números WAHA pela migration `0150`: mesmo canal
+  (conversas, campanhas e agente continuam ligados), credencial antiga apagada, estado `desconectado`
+  e um alerta crítico por conta. ⚠️ A sessão não é transportável: **cada número precisa ler o QR de
+  novo** em Números, e fica sem enviar nem receber até lá. O deploy desta mudança é o momento do corte.
+
+- **A porta não muda.** O WAHA fala HTTP e webhook, como o fornecedor antigo: entra como o adaptador `CanalWaha`
   e o provedor `waha` no catálogo. A API continua stateless — quem tem socket e sessão é o serviço.
 - **Sem credencial do cliente.** A "credencial" do cofre é só o nome da sessão, derivado do `canal_id`
   pelo servidor. Endereço e chave do serviço vêm do ambiente (`WAHA_URL`, `WAHA_CHAVE`,
@@ -1048,7 +1054,7 @@ PlugZapi vira legado e sai depois que o WAHA se provar.
 - **Trocar de motor é configuração.** Se o whatsmeow quebrar numa mudança do WhatsApp, o WAHA roda
   sobre Baileys ou navegador; a imagem fica com a versão fixada.
 
-**O que não muda.** O risco de banimento é o do protocolo, igual ao do PlugZapi: o aviso do ADR-021
+**O que não muda.** O risco de banimento é o do protocolo, igual ao de antes: o aviso do ADR-021
 continua obrigatório e o provedor declara `riscoBanimento`. Uma réplica do serviço, sempre: duas com a
 mesma sessão se derrubam.
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { CanalPlugZapi } from './canais/plugzapi.js'
+import { CanalWaha, credencialWaha } from './canais/waha.js'
 import { CanalMetaOficial } from './canais/meta-oficial.js'
 import { criarCanal } from './canais/fabrica.js'
 
@@ -8,19 +8,13 @@ import { criarCanal } from './canais/fabrica.js'
  * porque ninguém perguntava se a sessão estava viva — então o que precisa ficar
  * protegido é a pergunta existir e ser feita só onde faz sentido.
  */
-function fakeFetch(corpo: unknown, status = 200): typeof fetch {
-  return (async () => ({
-    ok: status >= 200 && status < 300, status, json: async () => corpo,
-  })) as unknown as typeof fetch
-}
-
 describe('Quem pode cair, e quem não', () => {
   /**
    * ⚠️ O não-oficial automatiza um WhatsApp Web: o celular desliga e o número
    * para de enviar E de receber, sem erro em lugar nenhum.
    */
-  it('PlugZapi declara que a sessão pode cair', () => {
-    const c = new CanalPlugZapi({ instancia: 'i', token: 't' })
+  it('o número por QR (WAHA) declara que a sessão pode cair', () => {
+    const c = new CanalWaha(credencialWaha('00ca1a00-cccc-4000-8000-000000000001'), null)
     expect(c.capacidades.sessaoPodeCair).toBe(true)
   })
 
@@ -35,42 +29,7 @@ describe('Quem pode cair, e quem não', () => {
   })
 })
 
-describe('verificarConexao do PlugZapi', () => {
-  /** A resposta REAL do incidente de 24/ago, como fixture. */
-  const respostaDoIncidente = {
-    connected: false, session: false, smartphoneConnected: false,
-    error: 'You are not connected.',
-  }
-
-  it('reconhece a desconexão e devolve o motivo do fornecedor', async () => {
-    const c = new CanalPlugZapi({ instancia: 'i', token: 't' }, { buscar: fakeFetch(respostaDoIncidente) })
-    const r = await c.verificarConexao()
-    expect(r.conectado).toBe(false)
-    expect(r.detalhe).toBe('You are not connected.')
-  })
-
-  it('reconhece a conexão saudável', async () => {
-    const c = new CanalPlugZapi({ instancia: 'i', token: 't' }, { buscar: fakeFetch({ connected: true }) })
-    expect((await c.verificarConexao()).conectado).toBe(true)
-  })
-
-  /**
-   * ⚠️ Fornecedor fora do ar NÃO pode ser lido como "conectado". Na dúvida, o
-   * vigia precisa avisar — silêncio parecendo saúde é o modo de falha que este
-   * módulo existe para eliminar.
-   */
-  it('falha de rede conta como NÃO conectado', async () => {
-    const c = new CanalPlugZapi({ instancia: 'i', token: 't' }, {
-      buscar: (async () => { throw new Error('ECONNRESET') }) as unknown as typeof fetch,
-    })
-    expect((await c.verificarConexao()).conectado).toBe(false)
-  })
-
-  it('resposta sem `connected` também não vira conectado', async () => {
-    const c = new CanalPlugZapi({ instancia: 'i', token: 't' }, { buscar: fakeFetch({ algo: 'novo' }) })
-    expect((await c.verificarConexao()).conectado).toBe(false)
-  })
-})
+// O contrato de `verificarConexao` do adaptador está em canais/waha.test.ts.
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ⚠️ Testes CONTRA O BANCO. Os de cima verificam o contrato do adaptador e
@@ -97,7 +56,7 @@ const AGORA_V = new Date('2026-08-24T12:00:00Z')
 
 /**
  * ⚠️ Flaky fixed in P0d: without the tenant cut the pass walked EVERY channel in the shared
- * database (other files create PlugZapi channels with fake credentials) and called the real
+ * database (other files create non-official channels with fake credentials) and called the real
  * provider for each, with no timeout — 20 s in the full suite. The provider answers like the
  * fake credential does in production ("You are not connected."), with no network.
  */
@@ -134,16 +93,16 @@ afterAll(async () => {
   await donoV.end()
 })
 
-async function canalPlugZapi(estado: string): Promise<void> {
+async function canalNaoOficial(estado: string): Promise<void> {
   await donoV`
     INSERT INTO canal_conectado (tenant_id, id, tipo, nome_amigavel, estado, provedor, credenciais_cifradas)
-    VALUES (${TV}, ${CANAL}, 'whatsapp_nao_oficial', 'Número da loja', ${estado}, 'plugzapi',
-            ${cifrar({ instancia: 'i', token: 't', clientToken: 'c' })})`
+    VALUES (${TV}, ${CANAL}, 'whatsapp_nao_oficial', 'Número da loja', ${estado}, 'waha',
+            ${cifrar(credencialWaha(CANAL))})`
 }
 
 describe('Vigia contra o banco — a consulta existe de verdade', () => {
   it('a consulta roda sem erro de coluna', async () => {
-    await canalPlugZapi('conectado')
+    await canalNaoOficial('conectado')
     // ⚠️ Se qualquer coluna do SELECT não existir, isto lança — que é
     //    exatamente o que os testes de contrato NÃO pegaram.
     await expect(vigiarConexaoCanais(sqlV, AGORA_V, soDesteTenant)).resolves.toBeDefined()
@@ -157,7 +116,7 @@ describe('Vigia contra o banco — a consulta existe de verdade', () => {
   })
 
   it('canal suspenso não é tocado — suspensão é decisão humana', async () => {
-    await canalPlugZapi('suspenso')
+    await canalNaoOficial('suspenso')
     await vigiarConexaoCanais(sqlV, AGORA_V, soDesteTenant)
     const [c] = await donoV<{ estado: string }[]>`
       SELECT estado FROM canal_conectado WHERE tenant_id = ${TV} AND id = ${CANAL}`
@@ -177,7 +136,7 @@ describe('Vigia contra o banco — a consulta existe de verdade', () => {
 describe('Carimbo de verificação', () => {
   it('⚠️ carimba mesmo quando o estado NÃO muda', async () => {
     // Já desconectado; a verificação vai confirmar que segue desconectado.
-    await canalPlugZapi('desconectado')
+    await canalNaoOficial('desconectado')
     const [antes] = await donoV<{ verificado_em: Date | null }[]>`
       SELECT verificado_em FROM canal_conectado WHERE tenant_id = ${TV} AND id = ${CANAL}`
     expect(antes!.verificado_em).toBeNull()
@@ -191,7 +150,7 @@ describe('Carimbo de verificação', () => {
   })
 
   it('carimba também na passada que derruba o canal', async () => {
-    await canalPlugZapi('conectado')
+    await canalNaoOficial('conectado')
     await vigiarConexaoCanais(sqlV, AGORA_V, soDesteTenant)
     const [c] = await donoV<{ estado: string; verificado_em: Date | null }[]>`
       SELECT estado, verificado_em FROM canal_conectado WHERE tenant_id = ${TV} AND id = ${CANAL}`
@@ -205,7 +164,7 @@ describe('Carimbo de verificação', () => {
    * uma observação que não houve.
    */
   it('canal suspenso não ganha carimbo', async () => {
-    await canalPlugZapi('suspenso')
+    await canalNaoOficial('suspenso')
     await vigiarConexaoCanais(sqlV, AGORA_V, soDesteTenant)
     const [c] = await donoV<{ verificado_em: Date | null }[]>`
       SELECT verificado_em FROM canal_conectado WHERE tenant_id = ${TV} AND id = ${CANAL}`
@@ -240,7 +199,7 @@ async function alertaAberto(): Promise<number> {
 
 describe('Prazo da verificação (P0d)', () => {
   it('fornecedor que não responde: a passada termina no prazo, não carimba e não muda o estado', async () => {
-    await canalPlugZapi('conectado')
+    await canalNaoOficial('conectado')
     const pendurado = {
       somenteTenant: TV, prazoMs: 50,
       criar: () => ({ capacidades: { sessaoPodeCair: true }, verificarConexao: () => new Promise(() => undefined) }),
@@ -259,7 +218,7 @@ describe('Alerta de canal caído', () => {
   it('⚠️ fecha o alerta com o canal JÁ conectado — sem depender da transição', async () => {
     // O estado do incidente real: canal marcado conectado (voltou pela tela) e
     // alerta de ontem ainda aberto. Nenhuma transição vai acontecer.
-    await canalPlugZapi('conectado')
+    await canalNaoOficial('conectado')
     await donoV`INSERT INTO alerta (tenant_id, id, tipo, severidade, mensagem)
                 VALUES (${TV}, gen_random_uuid(), 'canal_desconectado', 'critico', 'caiu ontem')`
     expect(await alertaAberto()).toBe(1)
@@ -271,7 +230,7 @@ describe('Alerta de canal caído', () => {
   })
 
   it('fecha também na volta com transição', async () => {
-    await canalPlugZapi('desconectado')
+    await canalNaoOficial('desconectado')
     await donoV`INSERT INTO alerta (tenant_id, id, tipo, severidade, mensagem)
                 VALUES (${TV}, gen_random_uuid(), 'canal_desconectado', 'critico', 'caiu')`
     const r = await vigiarConexaoCanais(sqlV, AGORA_V, { ...canalDePe, somenteTenant: TV })
@@ -281,7 +240,7 @@ describe('Alerta de canal caído', () => {
 
   /** ⚠️ Canal caído NÃO pode ter o alerta fechado — seria apagar a notícia ruim. */
   it('canal ainda caído mantém o alerta aberto', async () => {
-    await canalPlugZapi('desconectado')
+    await canalNaoOficial('desconectado')
     await donoV`INSERT INTO alerta (tenant_id, id, tipo, severidade, mensagem)
                 VALUES (${TV}, gen_random_uuid(), 'canal_desconectado', 'critico', 'caiu')`
     await vigiarConexaoCanais(sqlV, AGORA_V, soDesteTenant)   // credencial falsa = segue caído

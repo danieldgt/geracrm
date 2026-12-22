@@ -1,7 +1,6 @@
 import type { Credencial } from '@geracrm/conectores'
 import type { TipoCanal } from '@geracrm/shared'
 import type { PortaCanal, ResultadoEnvio, ResultadoAcaoMensagem } from './porta.js'
-import { CanalPlugZapi } from './plugzapi.js'
 import { CanalMetaOficial } from './meta-oficial.js'
 import { CanalWaha, lerConfigWaha } from './waha.js'
 
@@ -13,12 +12,6 @@ import { CanalWaha, lerConfigWaha } from './waha.js'
  */
 export function criarCanal(provedor: string, cred: Credencial): PortaCanal {
   switch (provedor) {
-    case 'plugzapi':
-      return new CanalPlugZapi({
-        instancia: cred['instancia'] ?? '',
-        token: cred['token'] ?? '',
-        ...(cred['clientToken'] ? { clientToken: cred['clientToken'] } : {}),
-      })
     case 'waha':
       // ⚠️ Serviço NOSSO (ADR-035): a credencial só diz qual é a sessão; endereço
       //    e chave vêm do ambiente. Sem configuração, o adaptador recusa tipificado.

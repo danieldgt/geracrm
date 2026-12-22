@@ -11,7 +11,7 @@ import type {
  *
  * ⚠️ O WAHA é um serviço NOSSO, na rede privada (`geracrm-waha`), que mantém a
  * sessão do WhatsApp Web (motor GOWS/whatsmeow). Para o adaptador ele é um
- * fornecedor HTTP + webhook como o PlugZapi — por isso a `PortaCanal` não muda
+ * fornecedor HTTP + webhook como qualquer outro — por isso a `PortaCanal` não muda
  * e a API continua stateless. A diferença é de quem é a instância: aqui não há
  * credencial do cliente. A "credencial" guardada no cofre é só o nome da SESSÃO
  * deste canal; endereço e chave do serviço vêm do ambiente.
@@ -20,8 +20,8 @@ import type {
  * isolamento é nosso — sessão derivada do `canal_id`, serviço sem domínio
  * público e webhook assinado com chave POR CANAL.
  *
- * ⚠️ O risco de banimento é o MESMO do PlugZapi: a origem é o protocolo
- * não-oficial, não quem opera (ADR-021).
+ * ⚠️ O risco de banimento NÃO diminui por o serviço ser nosso: a origem é o
+ * protocolo não-oficial, não quem opera (ADR-021).
  *
  * Formatos conferidos contra o serviço real (WAHA 2026.11.1, GOWS): envelope e
  * assinatura do webhook, `session.status`, QR, erros 401/404/422. ⚠️ O payload
@@ -218,7 +218,7 @@ function caminhoDoArquivo(url: unknown): string | undefined {
 export const CAPACIDADES_WAHA: CapacidadesCanal = {
   janela24h: false,
   aceitaTemplate: false,
-  riscoBanimento: true,     // ⚠️ idêntico ao PlugZapi: o risco é do protocolo
+  riscoBanimento: true,     // ⚠️ o risco é do protocolo, não de quem opera
   sessaoPodeCair: true,
   textoLivreSempre: true,
   // ⚠️ O WAHA tem `startTyping`, mas ainda não foi exercitado com número real.

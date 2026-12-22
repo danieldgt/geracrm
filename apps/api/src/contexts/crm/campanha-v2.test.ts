@@ -112,7 +112,7 @@ beforeAll(async () => {
   await dono`INSERT INTO filial (tenant_id, id, nome) VALUES (${T}, ${F1}, 'Centro'), (${T}, ${F2}, 'Norte')`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas) VALUES
                (${T}, ${OFICIAL}, 'whatsapp_oficial', 'meta_oficial', 'Oficial', 'conectado', ${cifrar({ phoneNumberId: 'p', token: 't' })}),
-               (${T}, ${NAO_OFICIAL}, 'whatsapp_nao_oficial', 'plugzapi', 'Vendas', 'conectado', ${cifrar({ instancia: 'i', token: 't' })}),
+               (${T}, ${NAO_OFICIAL}, 'whatsapp_nao_oficial', 'waha', 'Vendas', 'conectado', ${cifrar({ instancia: 'i', token: 't' })}),
                (${T}, ${INSTA}, 'instagram', 'instagram_meta', 'Insta', 'conectado', NULL)`
   const corpo = (texto: string) => JSON.stringify({ body: { texto } })
   await dono`INSERT INTO template (tenant_id, id, nome, categoria, mapeamento_variaveis) VALUES

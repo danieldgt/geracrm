@@ -111,7 +111,7 @@ beforeAll(async () => {
     (${A}, ${U_A2}, ${SUB.a2}, 'Beto Dois', ${EMAIL.a2}),
     (${B}, ${U_B1}, ${SUB.b1}, 'Bia Outra', ${EMAIL.b1})`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-             VALUES (${A}, ${CANAL}, 'whatsapp_nao_oficial', 'plugzapi', 'WA', 'conectado')`
+             VALUES (${A}, ${CANAL}, 'whatsapp_nao_oficial', 'waha', 'WA', 'conectado')`
   await dono`INSERT INTO contato (tenant_id, id, nome, origem_carga, ativo) VALUES (${A}, ${CONTATO}, 'Cliente Zé', 'teste', true)`
   await dono`INSERT INTO conversa (tenant_id, id, canal_id, contato_id, versao) VALUES (${A}, ${CONVERSA}, ${CANAL}, ${CONTATO}, 0)`
   senhas.semear(EMAIL.a1, 'SenhaAtual#1')

@@ -21,7 +21,7 @@ import { atribuirCarteiraNaEntrada } from './rodizio-entrada.js'
  * falhar, o rollback não deixa lead fantasma nem conversa órfã — o Inbox nunca
  * mostra uma conversa sem mensagem nem um contato que não existe.
  *
- * ⚠️ Idempotente por id externo da mensagem (INV-38): o PlugZapi reenvia o
+ * ⚠️ Idempotente por id externo da mensagem (INV-38): o provedor reenvia o
  * webhook, e a mesma mensagem não pode aparecer duas vezes na thread.
  */
 
@@ -326,9 +326,9 @@ export async function ingerirMensagemEntrante(
   if (!avisadoPeloRodizio) await notificarMensagemEntrante(tx, { conversaId })
 
   // 8. Mídia externa a copiar (E5-14): imagem/áudio que ainda aponta para a URL
-  //    do provedor. A cópia é rede — vai para o worker, nunca no request.
+  //    do provedor ou para uma referência de adaptador (Meta, WAHA). A cópia é rede — vai para o worker, nunca no request.
   const midiaExterna: MidiaExterna | undefined =
-    (msg.tipo === 'imagem' || msg.tipo === 'audio') && msg.midiaUrl && /^(https?:\/\/|meta:media:)/i.test(msg.midiaUrl)
+    (msg.tipo === 'imagem' || msg.tipo === 'audio') && msg.midiaUrl && /^(https?:\/\/|meta:media:|waha:media:)/i.test(msg.midiaUrl)
       ? { mensagemId, mensagemCriadoEm: msg.recebidaEm, tipo: msg.tipo, url: msg.midiaUrl, mime: msg.mime ?? null }
       : undefined
 

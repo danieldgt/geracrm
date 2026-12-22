@@ -53,7 +53,7 @@ adianto do EP-05 da Onda 1, valioso para dogfooding, **não** o produto final.
 - **Tempo real (ADR-007)**: outbox no mesmo commit → trigger → `NOTIFY` → SSE, payload só ids, filtro por tenant, cursor de reconexão. → cobre **E5-02**.
 - **Inbox estilo WhatsApp**: lista + thread, avatares, bolhas, tiques, separadores. → **E5-01/03**.
 - **Mensagens**: enviar/receber **texto, imagem, áudio** (gravação no navegador + player). → **E5-04/05** (parcial).
-- **Apagar/editar** mensagem (recall/edit via Z-API). *(além do plano)*
+- **Apagar/editar** mensagem (recall/edit pelo canal não-oficial). *(além do plano)*
 - **Status** (entregue/lida) via webhook de status. → parte de **E3-14**.
 - **Contatos**: cadastro + busca (nome/telefone) + "iniciar conversa". → **E5-08** (parcial).
 - **Janela 24h/template** só no canal oficial (no não-oficial, texto livre). → lógica de **E5-06/07** (parcial).

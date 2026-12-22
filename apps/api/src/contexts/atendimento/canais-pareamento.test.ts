@@ -58,17 +58,17 @@ beforeAll(async () => {
                VALUES (${tenant}, ${perfil}, ${MODELO}, 'Varejo') ON CONFLICT DO NOTHING`
     })
   }
-  // ⚠️ Sem credencial de propósito: o QR de quem PASSA na checagem de papel
-  //    para em 422 (credencial ausente) sem ir à rede do fornecedor.
+  // ⚠️ Sem o serviço de WhatsApp configurado de propósito: o QR de quem PASSA na
+  //    checagem de papel para em 409 (serviço indisponível) sem ir à rede.
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-             VALUES (${T}, ${NAO_OFICIAL}, 'whatsapp_nao_oficial', 'plugzapi', 'Loja (QR)', 'conectando')`
+             VALUES (${T}, ${NAO_OFICIAL}, 'whatsapp_nao_oficial', 'waha', 'Loja (QR)', 'conectando')`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, identificador_externo)
              VALUES (${T}, ${OFICIAL}, 'whatsapp_oficial', 'meta_oficial', 'Loja (Meta)', 'conectado', 'pnid-c0a1-106540352242922')`
   await dono`INSERT INTO numero_whatsapp (tenant_id, canal_id, telefone_e164, waba_id, phone_number_id)
              VALUES (${T}, ${OFICIAL}, '+5585998617049', 'waba-c0a1', 'pnid-c0a1-106540352242922')`
   await dono`INSERT INTO agente_config (tenant_id, canal_id, modo) VALUES (${T}, ${NAO_OFICIAL}, 'assistido')`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-             VALUES (${T2}, ${CANAL_T2}, 'whatsapp_nao_oficial', 'plugzapi', 'Vizinha', 'conectado')`
+             VALUES (${T2}, ${CANAL_T2}, 'whatsapp_nao_oficial', 'waha', 'Vizinha', 'conectado')`
   // Um admin "de verdade" em T — encerra o modo fundador para os demais.
   await dono`INSERT INTO usuario (tenant_id, id, cognito_sub, nome, email)
              VALUES (${T}, ${U_ADMIN}, 'sub-admin-canal-qr', 'Ada', 'ada@qr.test') ON CONFLICT DO NOTHING`
@@ -105,9 +105,9 @@ describe('QR de pareamento — só admin', () => {
     // Nenhuma linha de usuário para o sub dev ainda (sem batimento de presença).
     expect(await idDoUsuarioDev()).toBeUndefined()
     const r = await get(`/v1/canais/${NAO_OFICIAL}/qrcode`)
-    // Passou na checagem de papel; parou na credencial ausente — sem rede.
-    expect(r.statusCode).toBe(422)
-    expect(r.json()).toMatchObject({ erro: 'canal.credencial_ausente' })
+    // Passou na checagem de papel; parou no serviço indisponível — sem rede.
+    expect(r.statusCode).toBe(409)
+    expect(r.json()).toMatchObject({ erro: 'qr.indisponivel' })
     expect(await idDoUsuarioDev()).toBeDefined()
   })
 
@@ -134,7 +134,7 @@ describe('QR de pareamento — só admin', () => {
 
   it('dado ADMIN, então passa no QR e podeParear vale só no não-oficial', async () => {
     await papel((await idDoUsuarioDev())!, 'admin')
-    expect((await get(`/v1/canais/${NAO_OFICIAL}/qrcode`)).statusCode).toBe(422)
+    expect((await get(`/v1/canais/${NAO_OFICIAL}/qrcode`)).statusCode).toBe(409)
 
     const corpo = (await get('/v1/canais')).json() as { podeParear: boolean; itens: ItemCanal[] }
     expect(corpo.podeParear).toBe(true)
@@ -159,8 +159,8 @@ describe('QR de pareamento — só admin', () => {
       abrirSessaoStaff(tx, { atorSub: STAFF_SUB, atorEmail: 'staff@gera3.test', motivo: 'teste P10' }))
     const comStaff = (url: string) => app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${token}` } })
 
-    // Passa na checagem de papel (para na credencial ausente, sem rede).
-    expect((await comStaff(`/v1/canais/${NAO_OFICIAL}/qrcode`)).statusCode).toBe(422)
+    // Passa na checagem de papel (para no serviço indisponível, sem rede).
+    expect((await comStaff(`/v1/canais/${NAO_OFICIAL}/qrcode`)).statusCode).toBe(409)
     const lista = (await comStaff('/v1/canais')).json() as { podeParear: boolean }
     expect(lista.podeParear).toBe(true)
     const linhas = await dono`SELECT 1 FROM usuario WHERE tenant_id = ${T} AND cognito_sub = ${STAFF_SUB}`

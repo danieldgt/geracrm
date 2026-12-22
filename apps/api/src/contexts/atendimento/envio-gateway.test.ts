@@ -40,7 +40,7 @@ beforeAll(async () => {
   // Canal não-oficial conectado, COM credencial (para provar que o bloqueio, e
   // não a falta de credencial, é o que barra).
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
-             VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'plugzapi', 'WA', 'conectado', '\\x00'::bytea) ON CONFLICT DO NOTHING`
+             VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'waha', 'WA', 'conectado', '\\x00'::bytea) ON CONFLICT DO NOTHING`
   await dono`INSERT INTO contato (tenant_id, id, nome, origem_carga, ativo) VALUES (${T}, ${CONTATO}, 'Cliente', 'teste', true) ON CONFLICT DO NOTHING`
   await dono`INSERT INTO contato_telefone (tenant_id, contato_id, seq, e164, chave_bloqueio, principal, fonte)
              VALUES (${T}, ${CONTATO}, 1, ${E164}, ${CHAVE}, true, 'teste') ON CONFLICT DO NOTHING`

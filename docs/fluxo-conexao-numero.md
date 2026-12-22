@@ -1,5 +1,9 @@
 # Conectar um número de WhatsApp — o fluxo, revisado
 
+> ⚠️ **Superado pelo ADR-035 (2026-12-22).** O não-oficial deixou de depender de fornecedor: é o WAHA,
+> serviço nosso. Não há instância nem token de integrador — o cliente cria o número em **Números**, dá um
+> nome e lê o QR (ou usa o código de pareamento). O texto abaixo é o registro do fluxo antigo.
+
 > Desenho de 2026-08-24, depois de um incidente real: o número caiu, o produto não
 > avisou, e **não havia como reconectar pela interface**. A revisão vai além do
 > conserto pontual — o fluxo inteiro estava errado de premissa.

@@ -19,7 +19,7 @@ const PLANO = 'b3a41000-3333-4000-8000-000000000001'
 const MODELO = 'b3a41000-4444-4000-8000-000000000001'
 const CANAL = 'b3a41000-5555-4000-8000-000000000001'
 const CANAL_T2 = 'b3a41000-5555-4000-8000-000000000002'
-const CANAL_PLUGZAPI = 'b3a41000-5555-4000-8000-000000000003'
+const CANAL_META = 'b3a41000-5555-4000-8000-000000000003'
 
 const config: ConfigWaha = {
   base: 'http://waha.interno:3000', chave: 'chave-api', webhookBase: 'http://api.interno', hmacSegredo: 'segredo-do-teste-waha',
@@ -82,7 +82,7 @@ beforeAll(async () => {
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado) VALUES
     (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'waha', 'Loja', 'conectado'),
     (${T2}, ${CANAL_T2}, 'whatsapp_nao_oficial', 'waha', 'Vizinha', 'conectado'),
-    (${T}, ${CANAL_PLUGZAPI}, 'whatsapp_nao_oficial', 'plugzapi', 'Legado', 'conectado')
+    (${T}, ${CANAL_META}, 'whatsapp_oficial', 'meta_oficial', 'Oficial', 'conectado')
     ON CONFLICT DO NOTHING`
   app = Fastify()
   await app.register(rotasWebhookWaha, { config: () => config, telefoneDoLid: async () => lid })
@@ -128,8 +128,8 @@ describe('Webhook WAHA — autenticidade', () => {
   })
 
   it('canal que não é WAHA, ou que não existe, descarta com 200 (falha permanente não reenvia)', async () => {
-    const legado = await webhook(mensagem({}, CANAL_PLUGZAPI), CANAL_PLUGZAPI)
-    expect([legado.statusCode, (legado.json() as { descartado: string }).descartado]).toEqual([200, 'canal_inexistente'])
+    const oficial = await webhook(mensagem({}, CANAL_META), CANAL_META)
+    expect([oficial.statusCode, (oficial.json() as { descartado: string }).descartado]).toEqual([200, 'canal_inexistente'])
     const fantasma = 'b3a41000-5555-4000-8000-00000000dead'
     expect((await webhook(mensagem({}, fantasma), fantasma)).statusCode).toBe(200)
   })

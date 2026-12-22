@@ -194,7 +194,8 @@ para acordar gente de madrugada, recalibrar com 2–4 semanas de histórico.
   entrada há mais de 15 min em horário comercial. Oficial: `GET /webhooks/meta?hub.mode=subscribe&
   hub.verify_token=<META_VERIFY_TOKEN>&hub.challenge=123` responde `123`; log
   "META_APP_SECRET ausente — webhook Meta recusado" indica segredo faltando. Não-oficial:
-  `POST /webhooks/plugzapi/:canalId` configurado no painel do PlugZapi.
+  `POST /webhooks/waha/:canalId`, que o próprio serviço `geracrm-waha` chama pela rede privada (a API
+  registra o endereço ao gerar o QR); confira `WAHA_*` na API e o log do serviço.
 - **Ação:** corrigir `META_APP_SECRET`/`META_VERIFY_TOKEN` e reassinar o webhook no app da Meta. O
   webhook só grava, agenda e responde 200 (ausência e mídia saem pelo worker de pós-ingestão).
 - **Volta:** a Meta reenvia o que não foi confirmado por um tempo; conferir que o intervalo entrou.

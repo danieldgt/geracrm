@@ -30,7 +30,7 @@ beforeAll(async () => {
     await tx`INSERT INTO perfil_vertical (tenant_id, id, modelo_id, nome) VALUES (${T}, ${PV}, ${MODELO}, 'Varejo') ON CONFLICT DO NOTHING`
   })
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-             VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'plugzapi', 'WA', 'conectado') ON CONFLICT DO NOTHING`
+             VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'waha', 'WA', 'conectado') ON CONFLICT DO NOTHING`
   app = await criarApp(); await app.ready()
 })
 

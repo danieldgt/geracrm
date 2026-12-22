@@ -132,7 +132,7 @@ try {
   // Canal não-oficial "conectado" SEM credenciais: serve para a tela e para o
   // agente; nada sai de verdade por ele (como em seed-dogfooding.ts).
   await sql`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado)
-            VALUES (${TENANT_DEMO}, ${CANAL}, 'whatsapp_nao_oficial', 'plugzapi', 'WhatsApp Loja Demo', 'conectado')
+            VALUES (${TENANT_DEMO}, ${CANAL}, 'whatsapp_nao_oficial', 'waha', 'WhatsApp Loja Demo', 'conectado')
             ON CONFLICT DO NOTHING`
 
   let criados = 0

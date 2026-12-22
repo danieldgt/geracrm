@@ -136,7 +136,7 @@ beforeAll(async () => {
   })
   const cred = cifrar({ instancia: 'i', token: 't', clientToken: 'c' })
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
-             VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'plugzapi', 'Vendas', 'conectado', ${cred}) ON CONFLICT DO NOTHING`
+             VALUES (${T}, ${CANAL}, 'whatsapp_nao_oficial', 'waha', 'Vendas', 'conectado', ${cred}) ON CONFLICT DO NOTHING`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas, identificador_externo)
              VALUES (${T}, ${OFICIAL}, 'whatsapp_oficial', 'meta_oficial', 'Oficial', 'conectado',
                      ${cifrar({ phoneNumberId: PHONE_ID, token: 't' })}, ${PHONE_ID}) ON CONFLICT DO NOTHING`

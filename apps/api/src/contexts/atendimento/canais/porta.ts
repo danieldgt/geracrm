@@ -3,7 +3,7 @@
  * domínio, nunca pela API do fornecedor (mesma filosofia dos conectores de ERP,
  * ADR-008/021).
  *
- * ⚠️ Oficial (Meta) e não-oficial (WAHA; PlugZapi, legado) são ADAPTADORES desta porta.
+ * ⚠️ Oficial (Meta) e não-oficial (WAHA) são ADAPTADORES desta porta.
  * O resto do produto (Inbox, campanha, pedido) fala com a porta e não sabe por
  * qual caminho a mensagem foi — só o adaptador conhece o formato do fornecedor.
  *
@@ -87,9 +87,9 @@ export type MotivoFalhaEnvio =
 /**
  * Uma mensagem ENTRANTE, já traduzida do formato do fornecedor para o nosso.
  *
- * ⚠️ O adaptador do canal (PlugZapi, Meta) traduz o webhook cru para isto. O
- * resto do produto (ingestão, Inbox) só conhece esta forma — nunca o `text`
- * aninhado do Z-API nem o `messages[]` da Meta.
+ * ⚠️ O adaptador do canal (WAHA, Meta) traduz o webhook cru para isto. O
+ * resto do produto (ingestão, Inbox) só conhece esta forma — nunca o `payload`
+ * do WAHA nem o `messages[]` da Meta.
  */
 export interface MensagemEntrante {
   /** Telefone do remetente, E.164 sem `+`. */

@@ -136,9 +136,9 @@ beforeAll(async () => {
   await dono`INSERT INTO filial (tenant_id, id, nome, ativa) VALUES
     (${A}, ${FN}, 'Norte', true), (${A}, ${FS}, 'Sul', true), (${A}, ${FI}, 'Fechada', false), (${B}, ${FB}, 'Filial B', true)`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado) VALUES
-    (${A}, ${C1}, 'whatsapp_nao_oficial', 'plugzapi', 'Loja 1', 'conectado'),
-    (${A}, ${C2}, 'whatsapp_nao_oficial', 'plugzapi', 'Loja 2', 'conectado'),
-    (${B}, ${CB}, 'whatsapp_nao_oficial', 'plugzapi', 'Loja B', 'conectado')`
+    (${A}, ${C1}, 'whatsapp_nao_oficial', 'waha', 'Loja 1', 'conectado'),
+    (${A}, ${C2}, 'whatsapp_nao_oficial', 'waha', 'Loja 2', 'conectado'),
+    (${B}, ${CB}, 'whatsapp_nao_oficial', 'waha', 'Loja B', 'conectado')`
   await dono`INSERT INTO origem (tenant_id, id, nome) VALUES (${A}, ${ORIGEM}, 'Feira'), (${B}, ${ORIGEM_B}, 'Feira B')`
   for (const k of Object.keys(U) as Quem[]) {
     await dono`INSERT INTO usuario (tenant_id, id, cognito_sub, nome, email)

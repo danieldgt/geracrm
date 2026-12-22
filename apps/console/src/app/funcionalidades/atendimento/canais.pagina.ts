@@ -21,7 +21,7 @@ const SEGUNDOS_QR = 20
 const MAX_RENOVACOES = 9
 
 /**
- * Cadastro de celular / canal — Meta (oficial) e não-oficiais (por QR; PlugZapi, legado).
+ * Cadastro de celular / canal — Meta (oficial) e não-oficial (WhatsApp comum por QR).
  *
  * Padrão Lista (L) com cadastro em modal (M): a frota é uma tabela; o QR de
  * reconexão e o cadastro abrem em `ui-modal`; a confirmação de remoção também.

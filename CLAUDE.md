@@ -35,7 +35,7 @@ para venda B2B recorrente. Monorepo pnpm+Turborepo: `apps/api` (Fastify), `apps/
   Falha permanente (401/403/404) responde 200 e vai para o log: com entrega sequencial, um evento
   que falha trava a fila de TODOS os clientes. Todo handler é idempotente.
 - **Canal WhatsApp é dual (ADR-021)**: oficial (Meta) é a **prioridade**; não-oficial (WAHA
-  auto-hospedado, ADR-035; PlugZapi é legado) é **opção**, e o cliente escolhe por qual número caminha — os dois convivem. O não-oficial
+  auto-hospedado, ADR-035) é **opção**, e o cliente escolhe por qual número caminha — os dois convivem. O não-oficial
   **carrega risco de banimento** e a interface deixa isso VISÍVEL, com alertas separados por caminho.
   Cada tipo é **um adaptador atrás da porta genérica de canal** (`canal_conectado`), com capacidades
   declaradas — janela de 24h e template são do oficial; o não-oficial declara as suas.

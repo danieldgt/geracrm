@@ -9,7 +9,7 @@ import postgres from 'postgres'
  * pós-ingestão, com retry.
  *
  * ⚠️ A prova é por ESPIÃO nos três únicos caminhos de rede que existiam no
- *    request: `fetch` global (cópia de mídia do não-oficial, Graph API),
+ *    request: `fetch` global (Graph API, serviço do não-oficial),
  *    `criarCanal` (todo adaptador de canal nasce dali: envio da ausência,
  *    download da mídia da Meta) e `subirMidia` (S3). Nenhum pode ser tocado
  *    durante o `inject`; depois, o worker usa os mesmos espiões.
@@ -59,6 +59,7 @@ const { cifrar } = await import('../integracao/cofre.js')
 const { processarPosIngestao, purgarPosIngestao, ATRASOS_POS_INGESTAO_MS, MAX_TENTATIVAS_POS_INGESTAO } = await import('../../workers/pos-ingestao.js')
 const { normalizarTelefone } = await import('@geracrm/shared')
 const { ingerirMensagemEntrante } = await import('./ingestao-mensagem.js')
+const { chaveHmacDoCanal, credencialWaha, sessaoDoCanal } = await import('./canais/waha.js')
 
 const T = 'b11e0000-0000-4000-8000-000000000001'
 const PV = 'b11e0000-1111-4000-8000-000000000001'
@@ -68,6 +69,8 @@ const NAO = 'b11e0000-5555-4000-8000-000000000001'
 const OF = 'b11e0000-5555-4000-8000-000000000002'
 const PHONE = 'PHONE-P11-ENXUTO'
 const SEGREDO = 'app-secret-p11-enxuto'
+const HMAC_WAHA = 'segredo-waha-p11-enxuto'
+const MIDIA_NAO = 'waha:media:/api/files/p11/abc.jpg'
 
 const dono = postgres(process.env.DATABASE_ADMIN_URL!, { max: 2, onnotice: () => {} })
 let app: FastifyInstance
@@ -76,12 +79,28 @@ let fetchEspiao: MockInstance<typeof fetch>
 /** ⚠️ Todos os dias FECHADOS: ninguém disponível a qualquer hora que a suíte rode. */
 const SEMPRE_FECHADO = { seg: null, ter: null, qua: null, qui: null, sex: null, sab: null, dom: null }
 
-// Payload REAL do PlugZapi (Z-API ReceivedCallback) com imagem.
-const imagemPlugZapi = (id: string) => ({
-  type: 'ReceivedCallback', instanceId: 'inst', messageId: id, phone: '5581998610011', fromMe: false, isGroup: false,
-  momment: Date.now(), senderName: 'Cliente P11',
-  image: { imageUrl: 'https://provedor.example/midia/abc.jpg', caption: 'essa aqui', mimeType: 'image/jpeg' },
+// Evento `message` do WAHA (não-oficial, ADR-035): imagem por padrão, texto com `texto`.
+const eventoNao = (id: string, over: { texto?: string; emMs?: number } = {}) => ({
+  id: `evt_${id}`, timestamp: Date.now(), event: 'message', session: sessaoDoCanal(NAO), me: null, engine: 'GOWS',
+  payload: {
+    id: `false_5581998610011@c.us_${id}`, timestamp: Math.floor((over.emMs ?? Date.now()) / 1000),
+    from: '5581998610011@c.us', fromMe: false, _data: { Info: { PushName: 'Cliente P11' } },
+    ...(over.texto !== undefined
+      ? { body: over.texto, hasMedia: false }
+      : { body: 'essa aqui', hasMedia: true, media: { url: 'http://localhost:3000/api/files/p11/abc.jpg', mimetype: 'image/jpeg' } }),
+  },
 })
+/** Envia ao webhook do não-oficial como o serviço: corpo cru assinado com a chave do canal. */
+const naoOficial = (corpo: unknown) => {
+  const cru = JSON.stringify(corpo)
+  return app.inject({
+    method: 'POST', url: `/webhooks/waha/${NAO}`, payload: cru,
+    headers: {
+      'content-type': 'application/json',
+      'x-webhook-hmac': createHmac('sha512', chaveHmacDoCanal(HMAC_WAHA, NAO)).update(cru).digest('hex'),
+    },
+  })
+}
 // Payload REAL da Cloud API (documentação: messages → image com media id).
 const imagemMeta = (id: string) => JSON.stringify({
   object: 'whatsapp_business_account',
@@ -103,6 +122,7 @@ const salientes = () => dono<{ n: number }[]>`
 
 beforeAll(async () => {
   process.env.META_APP_SECRET = SEGREDO
+  Object.assign(process.env, { WAHA_URL: 'http://127.0.0.1:1', WAHA_CHAVE: 'k', WAHA_WEBHOOK_BASE: 'http://127.0.0.1:1', WAHA_HMAC_SEGREDO: HMAC_WAHA })
   // ⚠️ Não-oficial com credencial nasce 'conectando': o vigia de conexão
   //    (vigia-canal.test, em paralelo) varre 'conectado' de TODOS os tenants e
   //    mudaria o estado deste canal no meio do teste. O gateway envia igual.
@@ -114,8 +134,8 @@ beforeAll(async () => {
     await tx`INSERT INTO perfil_vertical (tenant_id, id, modelo_id, nome) VALUES (${T}, ${PV}, ${MODELO}, 'Varejo') ON CONFLICT DO NOTHING`
   })
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
-             VALUES (${T}, ${NAO}, 'whatsapp_nao_oficial', 'plugzapi', 'Não oficial', 'conectando',
-                     ${cifrar({ instanceId: 'i', token: 't', clientToken: 'c' })}) ON CONFLICT DO NOTHING`
+             VALUES (${T}, ${NAO}, 'whatsapp_nao_oficial', 'waha', 'Não oficial', 'conectando',
+                     ${cifrar(credencialWaha(NAO))}) ON CONFLICT DO NOTHING`
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas, identificador_externo)
              VALUES (${T}, ${OF}, 'whatsapp_oficial', 'meta_oficial', 'Oficial', 'conectado',
                      ${cifrar({ telefone: '5585900001111', wabaId: 'WABA-P11', phoneNumberId: PHONE, token: 'tok' })}, ${PHONE})
@@ -171,13 +191,13 @@ const nenhumaRede = () => {
 
 describe('Webhook enxuto — nenhum adaptador de rede dentro do request', () => {
   it('não-oficial com imagem, fora do expediente: 200, nada de rede, ausência e mídia AGENDADAS', async () => {
-    const r = await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: imagemPlugZapi('P11-NAO-1') })
+    const r = await naoOficial(eventoNao('P11-NAO-1'))
     expect(r.statusCode).toBe(200)
     nenhumaRede()
     expect((await salientes())[0]!.n).toBe(0)   // a ausência NÃO saiu no request
     const t = await tarefas()
     expect(t.map((x) => [x.tipo, x.estado])).toEqual([['automatica', 'pendente'], ['midia', 'pendente']])
-    expect(t[1]!.dados.url).toBe('https://provedor.example/midia/abc.jpg')
+    expect(t[1]!.dados.url).toBe(MIDIA_NAO)
   })
 
   it('Meta com imagem: 200, nada de rede, mídia agendada com o media id', async () => {
@@ -191,8 +211,8 @@ describe('Webhook enxuto — nenhum adaptador de rede dentro do request', () => 
   })
 
   it('⚠️ reentrega da mesma mensagem não agenda de novo (idempotente)', async () => {
-    await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: imagemPlugZapi('P11-NAO-DUP') })
-    await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: imagemPlugZapi('P11-NAO-DUP') })
+    await naoOficial(eventoNao('P11-NAO-DUP'))
+    await naoOficial(eventoNao('P11-NAO-DUP'))
     expect(await tarefas()).toHaveLength(2)
     nenhumaRede()
   })
@@ -200,7 +220,7 @@ describe('Webhook enxuto — nenhum adaptador de rede dentro do request', () => 
 
 describe('Worker de pós-ingestão — a rede sai daqui, com retry', () => {
   it('executa a ausência e a mídia (Meta e não-oficial) e marca feitas', async () => {
-    await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: imagemPlugZapi('P11-NAO-W') })
+    await naoOficial(eventoNao('P11-NAO-W'))
     const corpo = imagemMeta('wamid.P11-OF-W')
     await app.inject({ method: 'POST', url: '/webhooks/meta', payload: corpo,
       headers: { 'content-type': 'application/json', 'x-hub-signature-256': assinar(corpo) } })
@@ -210,8 +230,9 @@ describe('Worker de pós-ingestão — a rede sai daqui, com retry', () => {
     const r = await processarPosIngestao(dono as never, { somenteTenant: T }, await agoraDoBanco())
     expect(r).toMatchObject({ processadas: 4, feitas: 4, reagendadas: 0, falharam: 0 })
     expect(espioes.enviados.map((e) => e.texto)).toEqual(['Estamos fechados agora.', 'Estamos fechados agora.'])
-    expect(espioes.baixados).toEqual(['MEDIA-P11-1'])          // Meta: pelo adaptador, com o token
-    expect(fetchEspiao).toHaveBeenCalledWith('https://provedor.example/midia/abc.jpg', expect.anything())
+    // Meta e não-oficial: os dois pelo ADAPTADOR (token da Meta, chave do serviço) — nunca fetch direto.
+    expect([...espioes.baixados].sort()).toEqual(['/api/files/p11/abc.jpg', 'MEDIA-P11-1'])
+    expect(fetchEspiao).not.toHaveBeenCalled()
     expect(espioes.subidos).toBe(2)
     expect((await tarefas()).every((t) => t.estado === 'feita')).toBe(true)
     const midias = await dono<{ conteudo: { imagem: string } }[]>`
@@ -223,40 +244,41 @@ describe('Worker de pós-ingestão — a rede sai daqui, com retry', () => {
   })
 
   it('falha de rede reagenda com backoff e a tentativa seguinte conclui', async () => {
-    await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: imagemPlugZapi('P11-NAO-R') })
+    await naoOficial(eventoNao('P11-NAO-R'))
+    // A mídia do não-oficial é referência de adaptador: quem a busca é `resolverMeta`.
     let falhar = true
     const copiar = vi.fn(async () => !falhar)
     const agora = await agoraDoBanco()
-    const r1 = await processarPosIngestao(dono as never, { somenteTenant: T, copiar, responder: async () => respostaFalsa('enviada') }, agora)
+    const r1 = await processarPosIngestao(dono as never, { somenteTenant: T, copiar, resolverMeta: copiar, responder: async () => respostaFalsa('enviada') }, agora)
     expect(r1).toMatchObject({ feitas: 1, reagendadas: 1 })
     const [, midia] = await tarefas()
     expect(midia).toMatchObject({ estado: 'pendente', tentativas: 1, detalhe: 'download/cópia falhou' })
     expect(midia!.executar_em.getTime()).toBe(agora.getTime() + ATRASOS_POS_INGESTAO_MS[0]!)
 
     // Antes do atraso, nada; depois, conclui.
-    expect(await processarPosIngestao(dono as never, { somenteTenant: T, copiar }, new Date(agora.getTime() + 1000))).toMatchObject({ processadas: 0 })
+    expect(await processarPosIngestao(dono as never, { somenteTenant: T, copiar, resolverMeta: copiar }, new Date(agora.getTime() + 1000))).toMatchObject({ processadas: 0 })
     falhar = false
-    const r2 = await processarPosIngestao(dono as never, { somenteTenant: T, copiar }, new Date(agora.getTime() + ATRASOS_POS_INGESTAO_MS[0]! + 1))
+    const r2 = await processarPosIngestao(dono as never, { somenteTenant: T, copiar, resolverMeta: copiar }, new Date(agora.getTime() + ATRASOS_POS_INGESTAO_MS[0]! + 1))
     expect(r2).toMatchObject({ feitas: 1 })
     expect((await tarefas())[1]).toMatchObject({ estado: 'feita', tentativas: 2 })
   })
 
   it('esgotou as tentativas → falhou com o detalhe (a mensagem segue com a URL do provedor)', async () => {
-    await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: imagemPlugZapi('P11-NAO-F') })
+    await naoOficial(eventoNao('P11-NAO-F'))
     const copiar = vi.fn(async () => { throw new Error('provedor fora') })
     let agora = await agoraDoBanco()
     for (let i = 0; i < MAX_TENTATIVAS_POS_INGESTAO.midia; i++) {
-      await processarPosIngestao(dono as never, { somenteTenant: T, copiar, responder: async () => respostaFalsa('tem_quem_atenda') }, agora)
+      await processarPosIngestao(dono as never, { somenteTenant: T, copiar, resolverMeta: copiar, responder: async () => respostaFalsa('tem_quem_atenda') }, agora)
       agora = new Date(agora.getTime() + 60 * 60_000)
     }
     expect(copiar).toHaveBeenCalledTimes(MAX_TENTATIVAS_POS_INGESTAO.midia)
     expect((await tarefas())[1]).toMatchObject({ estado: 'falhou', detalhe: 'erro: provedor fora' })
     const [m] = await dono<{ conteudo: { imagem: string } }[]>`SELECT conteudo FROM mensagem WHERE tenant_id = ${T} AND tipo = 'imagem'`
-    expect(m!.conteudo.imagem).toBe('https://provedor.example/midia/abc.jpg')
+    expect(m!.conteudo.imagem).toBe(MIDIA_NAO)
   })
 
   it('ausência com envio recusado/transporte reagenda; a próxima passada envia', async () => {
-    await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: imagemPlugZapi('P11-NAO-A') })
+    await naoOficial(eventoNao('P11-NAO-A'))
     espioes.enviarOk = false
     const agora = await agoraDoBanco()
     const copiar = async () => true
@@ -271,7 +293,6 @@ describe('Worker de pós-ingestão — a rede sai daqui, com retry', () => {
 })
 
 describe('Ausência no worker: só transporte re-tenta; atrasada ou já respondida não sai', () => {
-  const textoDe = (id: string) => ({ ...imagemPlugZapi(id), image: undefined, text: { message: 'oi' } })
   const bolhas = () => dono<{ status: string }[]>`
     SELECT status FROM mensagem WHERE tenant_id = ${T} AND direcao = 'saliente' AND conteudo->>'automatica' = 'ausencia'`
 
@@ -279,13 +300,13 @@ describe('Ausência no worker: só transporte re-tenta; atrasada ou já respondi
     const chave = normalizarTelefone('5581998610011')!.chaveBloqueio
     await dono`INSERT INTO lista_bloqueio (tenant_id, chave_bloqueio, motivo) VALUES (${T}, ${chave}, 'opt_out') ON CONFLICT DO NOTHING`
     try {
-      await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: textoDe('P11-OPT-1') })
+      await naoOficial(eventoNao('P11-OPT-1', { texto: 'oi' }))
       const r1 = await processarPosIngestao(dono as never, { somenteTenant: T }, await agoraDoBanco())
       expect(r1).toMatchObject({ processadas: 1, feitas: 1, reagendadas: 0 })   // recusa é FINAL
       expect(espioes.enviados).toEqual([])                                         // o gateway barrou antes do adaptador
       expect(await bolhas()).toEqual([{ status: 'falhou' }])
 
-      await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: { ...textoDe('P11-OPT-2'), momment: Date.now() + 1000 } })
+      await naoOficial(eventoNao('P11-OPT-2', { texto: 'oi', emMs: Date.now() + 1000 }))
       await processarPosIngestao(dono as never, { somenteTenant: T }, new Date((await agoraDoBanco()).getTime() + 2000))
       expect(await bolhas()).toHaveLength(1)                                       // nenhuma bolha repetida
       const ts = await tarefas()
@@ -297,7 +318,7 @@ describe('Ausência no worker: só transporte re-tenta; atrasada ou já respondi
   })
 
   it('tarefa de ausência com mais de 15 min é descartada (não responde fora de hora)', async () => {
-    await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: textoDe('P11-VELHA') })
+    await naoOficial(eventoNao('P11-VELHA', { texto: 'oi' }))
     await dono`UPDATE tarefa_pos_ingestao SET criado_em = now() - interval '16 minutes' WHERE tenant_id = ${T}`
     expect(await processarPosIngestao(dono as never, { somenteTenant: T }, await agoraDoBanco())).toMatchObject({ descartadas: 1, feitas: 0 })
     expect(espioes.enviados).toEqual([])
@@ -305,7 +326,7 @@ describe('Ausência no worker: só transporte re-tenta; atrasada ou já respondi
   })
 
   it('alguém já respondeu depois da mensagem → a ausência é descartada', async () => {
-    await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: textoDe('P11-RESPONDIDA') })
+    await naoOficial(eventoNao('P11-RESPONDIDA', { texto: 'oi' }))
     const [c] = await dono<{ id: string }[]>`SELECT id FROM conversa WHERE tenant_id = ${T}`
     // ⚠️ P0d: a resposta nasce 1 s depois da mensagem do CLIENTE pelo mesmo relógio (o `momment` do
     //    payload, gravado na tarefa) — não pelo `now()` do banco: comparar o relógio do host com o do
@@ -330,7 +351,7 @@ describe('Agendar a pós-ingestão falhou', () => {
         deE164: '5581998610011', idExterno: 'P11-FALHA-POS', tipo: 'texto', texto: 'oi', recebidaEm: new Date(),
       }))
       expect(r).toMatchObject({ ok: true, duplicada: false, posIngestaoFalhou: expect.stringContaining('falha simulada') })
-      const w = await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: { ...imagemPlugZapi('P11-FALHA-POS-2') } })
+      const w = await naoOficial(eventoNao('P11-FALHA-POS-2'))
       expect(w.statusCode).toBe(200)
       const [n] = await dono<{ n: number }[]>`SELECT count(*)::int AS n FROM mensagem WHERE tenant_id = ${T} AND direcao = 'entrante'`
       expect(n!.n).toBe(2)
@@ -344,7 +365,7 @@ describe('Agendar a pós-ingestão falhou', () => {
 
 describe('Retenção da tarefa_pos_ingestao', () => {
   it('purga só as CONCLUÍDAS há mais de 30 dias; pendente nunca sai', async () => {
-    await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: imagemPlugZapi('P11-PURGA') })
+    await naoOficial(eventoNao('P11-PURGA'))
     // automatica: feita há 31 dias; midia: pendente velha.
     await dono`UPDATE tarefa_pos_ingestao SET estado = 'feita', concluido_em = now() - interval '31 days'
                 WHERE tenant_id = ${T} AND tipo = 'automatica'`
@@ -356,7 +377,7 @@ describe('Retenção da tarefa_pos_ingestao', () => {
   })
 
   it('⚠️ purga em LAÇO até o lote vir curto, com teto de lotes por passada (P0c-n)', async () => {
-    await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: imagemPlugZapi('P11-PURGA-LACO') })
+    await naoOficial(eventoNao('P11-PURGA-LACO'))
     const [base] = await dono<{ conversa_id: string; canal_id: string; mensagem_criado_em: Date }[]>`
       SELECT conversa_id, canal_id, mensagem_criado_em FROM tarefa_pos_ingestao WHERE tenant_id = ${T} LIMIT 1`
     await dono`DELETE FROM tarefa_pos_ingestao WHERE tenant_id = ${T}`
@@ -377,7 +398,7 @@ describe('Retenção da tarefa_pos_ingestao', () => {
 describe('⚠️ Isolamento da tarefa_pos_ingestao (papel da aplicação, RLS)', () => {
   const OUTRO = 'b11e0000-0000-4000-8000-0000000000ff'
   it('outro tenant não lê nem grava tarefa deste', async () => {
-    await app.inject({ method: 'POST', url: `/webhooks/plugzapi/${NAO}`, payload: imagemPlugZapi('P11-NAO-RLS') })
+    await naoOficial(eventoNao('P11-NAO-RLS'))
     expect(await tarefas()).toHaveLength(2)
     const visto = await comTenantServico(OUTRO, (tx) => tx<{ n: number }[]>`SELECT count(*)::int AS n FROM tarefa_pos_ingestao`)
     expect(visto[0]!.n).toBe(0)

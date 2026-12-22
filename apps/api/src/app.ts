@@ -37,7 +37,6 @@ import { rotasAgente } from './contexts/atendimento/agente/rotas-agente.js'
 import { rotasConhecimento } from './contexts/atendimento/agente/conhecimento/rotas-conhecimento.js'
 import { rotasMemoria } from './contexts/atendimento/agente/memoria/rotas-memoria.js'
 import { rotasMensagensLog } from './contexts/atendimento/rotas-mensagens-log.js'
-import { rotasWebhook } from './contexts/atendimento/rotas-webhook.js'
 import { rotasWebhookMeta } from './contexts/atendimento/rotas-webhook-meta.js'
 import { rotasWebhookWaha } from './contexts/atendimento/rotas-webhook-waha.js'
 import { rotasMensagens } from './contexts/atendimento/rotas-mensagens.js'
@@ -210,7 +209,6 @@ export async function criarApp(
   await app.register(rotasConhecimento)
   await app.register(rotasMemoria)
   await app.register(rotasMensagensLog)
-  await app.register(rotasWebhook)
   await app.register(rotasWebhookMeta)
   await app.register(rotasWebhookWaha)
   await app.register(rotasMensagens)

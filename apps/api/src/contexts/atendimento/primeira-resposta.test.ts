@@ -93,7 +93,7 @@ beforeAll(async () => {
       await tx`INSERT INTO perfil_vertical (tenant_id, id, modelo_id, nome) VALUES (${t}, ${i.pv}, ${MODELO}, 'Varejo') ON CONFLICT DO NOTHING`
     })
     await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
-               VALUES (${t}, ${i.canal}, 'whatsapp_nao_oficial', 'plugzapi', 'WA', 'conectado',
+               VALUES (${t}, ${i.canal}, 'whatsapp_nao_oficial', 'waha', 'WA', 'conectado',
                        ${cifrar({ instancia: 'i', token: 't', clientToken: 'c' })}) ON CONFLICT DO NOTHING`
     await dono`INSERT INTO contato (tenant_id, id, nome, origem_carga, ativo) VALUES (${t}, ${i.contato}, 'Cliente', 'teste', true) ON CONFLICT DO NOTHING`
     await dono`INSERT INTO contato_telefone (tenant_id, contato_id, seq, e164, chave_bloqueio, principal, fonte)

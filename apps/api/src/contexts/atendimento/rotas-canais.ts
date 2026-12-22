@@ -85,6 +85,28 @@ export function ativasSuspensasDe(linha: Record<string, unknown> | null | undefi
   return { desde: new Date(desde).toISOString(), motivo: typeof motivo === 'string' ? motivo : null }
 }
 
+/**
+ * Lê o canal para parear, garantindo a credencial do WAHA.
+ *
+ * ⚠️ Número convertido do fornecedor antigo (migration 0150) chega SEM credencial:
+ * a do WAHA é só a sessão derivada do id, mas é cifrada com a chave da aplicação,
+ * então é aqui — no primeiro pedido de QR ou de código — que ela nasce.
+ */
+async function canalParaParear(tx: Sql, id: string): Promise<{ provedor: string | null; credenciais_cifradas: Buffer | null } | null> {
+  const [l] = await tx<{ provedor: string | null; credenciais_cifradas: Buffer | null }[]>`
+    SELECT provedor, credenciais_cifradas FROM canal_conectado
+     WHERE tenant_id = tenant_atual() AND id = ${id} AND arquivado_em IS NULL`
+  if (!l) return null
+  if (l.provedor === 'waha' && !l.credenciais_cifradas) {
+    const cifrada = cifrar(credencialWaha(id))
+    await tx`
+      UPDATE canal_conectado SET credenciais_cifradas = ${cifrada}
+       WHERE tenant_id = tenant_atual() AND id = ${id} AND credenciais_cifradas IS NULL`
+    return { provedor: l.provedor, credenciais_cifradas: cifrada }
+  }
+  return l
+}
+
 export async function rotasCanais(app: FastifyInstance): Promise<void> {
   // O catálogo de provedores — a tela desenha o formulário daqui.
   app.get('/v1/canais/provedores', { preHandler: exigirTenant }, async () =>
@@ -270,8 +292,8 @@ export async function rotasCanais(app: FastifyInstance): Promise<void> {
   /**
    * EDITAR o número: nome e/ou credencial.
    *
-   * ⚠️ Nasceu de um caso real: um PlugZapi cadastrado com a URL do endpoint no
-   * campo do Client-Token ficava desconectado e não havia como corrigir — só o
+   * ⚠️ Nasceu de um caso real: um número cadastrado com a URL do endpoint no
+   * campo do token ficava desconectado e não havia como corrigir — só o
    * cadastro existia. Credencial que ENTRA e nunca sai (§5.8) não pode
    * significar credencial que nunca muda.
    *
@@ -456,12 +478,7 @@ export async function rotasCanais(app: FastifyInstance): Promise<void> {
     '/v1/canais/:id/qrcode',
     { preHandler: [exigirTenant, preGarantirUsuario, exigirPapel(...PAPEIS_QUE_PAREIAM)] },
     async (req, reply) => {
-      const canalDb = await req.comTenant(async (tx) => {
-        const [l] = await tx<{ provedor: string | null; credenciais_cifradas: Buffer | null }[]>`
-          SELECT provedor, credenciais_cifradas FROM canal_conectado
-           WHERE tenant_id = tenant_atual() AND id = ${req.params.id} AND arquivado_em IS NULL`
-        return l ?? null
-      })
+      const canalDb = await req.comTenant((tx) => canalParaParear(tx, req.params.id))
       if (!canalDb) return falha(reply, 404, 'canal.nao_encontrado', 'Canal não encontrado.')
       if (!canalDb.credenciais_cifradas || !canalDb.provedor) {
         return falha(reply, 422, 'canal.credencial_ausente', 'Preencha as credenciais antes de reconectar.')
@@ -488,12 +505,7 @@ export async function rotasCanais(app: FastifyInstance): Promise<void> {
       if (telefone.length < 10 || telefone.length > 15) {
         return falha(reply, 422, 'pareamento.telefone_invalido', 'Informe o número com DDI e DDD, só dígitos.', { campo: 'telefone' })
       }
-      const canalDb = await req.comTenant(async (tx) => {
-        const [l] = await tx<{ provedor: string | null; credenciais_cifradas: Buffer | null }[]>`
-          SELECT provedor, credenciais_cifradas FROM canal_conectado
-           WHERE tenant_id = tenant_atual() AND id = ${req.params.id} AND arquivado_em IS NULL`
-        return l ?? null
-      })
+      const canalDb = await req.comTenant((tx) => canalParaParear(tx, req.params.id))
       if (!canalDb) return falha(reply, 404, 'canal.nao_encontrado', 'Canal não encontrado.')
       if (!canalDb.credenciais_cifradas || !canalDb.provedor) {
         return falha(reply, 422, 'canal.credencial_ausente', 'Preencha as credenciais antes de conectar.')

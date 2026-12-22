@@ -123,8 +123,8 @@ beforeAll(async () => {
       await tx`INSERT INTO tenant (id, nome, plano_id, perfil_vertical_id) VALUES (${t}, 'Sugestao', ${PLANO}, ${pv}) ON CONFLICT DO NOTHING`
       await tx`INSERT INTO perfil_vertical (tenant_id, id, modelo_id, nome) VALUES (${t}, ${pv}, ${MODELO}, 'Varejo') ON CONFLICT DO NOTHING`
     })
-    // ⚠️ Oficial (meta_oficial), não PlugZapi: o vigia de conexão de OUTRO arquivo de teste varre
-    //    todos os tenants e sondaria um canal PlugZapi com credencial (derrubando-o para
+    // ⚠️ Oficial (meta_oficial), não o não-oficial: o vigia de conexão de OUTRO arquivo de teste varre
+    //    todos os tenants e sondaria um canal não-oficial com credencial (derrubando-o para
     //    'desconectado' no meio deste arquivo). Sessão do oficial não cai — o vigia pula.
     await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas)
                VALUES (${t}, ${canal}, 'whatsapp_oficial', 'meta_oficial', 'Loja', 'conectado', ${cifrar({ phoneNumberId: `P13-${t.slice(-1)}`, token: 'tok' })})

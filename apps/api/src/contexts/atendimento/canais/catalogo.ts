@@ -1,7 +1,6 @@
 import type { EsquemaCredencial } from '@geracrm/conectores'
 import type { TipoCanal } from '@geracrm/shared'
 import type { CapacidadesCanal } from './porta.js'
-import { CAPACIDADES_PLUGZAPI } from './plugzapi.js'
 import { CAPACIDADES_WAHA } from './waha.js'
 
 /**
@@ -79,7 +78,7 @@ export const CANAIS: readonly ProvedorCanal[] = [
     },
   },
   {
-    // ⚠️ O caminho não-oficial PADRÃO (ADR-035): serviço nosso, sem instância de
+    // ⚠️ O caminho não-oficial (ADR-035): serviço nosso, sem instância de
     //    fornecedor. Não há campo para preencher — o cliente dá um nome e lê o QR.
     codigo: 'waha',
     nome: 'WhatsApp por QR (não-oficial)',
@@ -92,31 +91,6 @@ export const CANAIS: readonly ProvedorCanal[] = [
       'API NÃO-oficial: automatiza um WhatsApp comum. Pode levar ao BANIMENTO do número pela Meta. ' +
       'Use um número que você aceite perder, e prefira o oficial quando o registro sair.',
     esquemaCredencial: { campos: [] },
-  },
-  {
-    codigo: 'plugzapi',
-    nome: 'PlugZapi (não-oficial, legado)',
-    tipo: 'whatsapp_nao_oficial',
-    oficial: false,
-    descricao: 'Integra um WhatsApp comum via PlugZapi/Z-API. Funciona sem o registro na Meta.',
-    capacidades: CAPACIDADES_PLUGZAPI,
-    // ⚠️ O aviso que a tela mostra em destaque — nunca silencioso (ADR-021).
-    aviso:
-      'API NÃO-oficial: automatiza um WhatsApp comum. Pode levar ao BANIMENTO do número pela Meta. ' +
-      'Use um número que você aceite perder, e prefira o oficial quando o registro sair.',
-    esquemaCredencial: {
-      preRequisito:
-        'Crie a instância no painel do PlugZapi e conecte o celular (leia o QR code). ' +
-        'Pegue os dados em Credenciais e, em Segurança, o Token de segurança da conta.',
-      campos: [
-        { nome: 'instancia', rotulo: 'ID da instância', tipo: 'texto', obrigatorio: true,
-          ajuda: 'Em Credenciais → ID da instância.' },
-        { nome: 'token', rotulo: 'Token da instância', tipo: 'senha', obrigatorio: true,
-          ajuda: 'Em Credenciais → Token da instância.' },
-        { nome: 'clientToken', rotulo: 'Token de segurança (Client-Token)', tipo: 'senha', obrigatorio: true,
-          ajuda: 'Em Segurança → Token de segurança da conta. Obrigatório se a conta o exige.' },
-      ],
-    },
   },
   {
     codigo: 'instagram_meta',

@@ -11,7 +11,7 @@ const H = 60 * 60 * 1000
 const base: ContextoEnvio = {
   tipoCanal: 'whatsapp_nao_oficial',
   estadoCanal: 'conectado',
-  provedor: 'plugzapi',
+  provedor: 'waha',
   temCredencial: true,
   destinoBloqueado: false,
   ehTemplate: false,
@@ -110,7 +110,7 @@ describe('enviarPeloGateway: só despacha se liberado', () => {
 
 describe('⚠️ Pausa de disparo (CAN-06)', () => {
   const base = {
-    tipoCanal: 'whatsapp_nao_oficial', estadoCanal: 'conectado', provedor: 'plugzapi',
+    tipoCanal: 'whatsapp_nao_oficial', estadoCanal: 'conectado', provedor: 'waha',
     temCredencial: true, destinoBloqueado: false, ehTemplate: false,
     ultimaEntranteEm: new Date('2026-08-25T10:00:00Z'),
   }

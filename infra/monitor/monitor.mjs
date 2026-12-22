@@ -119,7 +119,7 @@ export function webhookParado(cfg, entrada, agora) {
   const quanto = Number.isFinite(desdeUltima) ? `há ${Math.floor(desdeUltima)} min` : 'nas últimas 48 h'
   return {
     chave: 'webhook_parado',
-    texto: `Webhook parado: nenhuma mensagem de entrada ${quanto}, em horário comercial (limite ${cfg.webhookParadoMin} min). Confira a Meta/PlugZapi — runbook §11`,
+    texto: `Webhook parado: nenhuma mensagem de entrada ${quanto}, em horário comercial (limite ${cfg.webhookParadoMin} min). Confira a Meta e o serviço de WhatsApp por QR — runbook §11`,
   }
 }
 

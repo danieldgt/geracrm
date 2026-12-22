@@ -20,7 +20,7 @@ const PV = 'b3a42000-1111-4000-8000-000000000001'
 const PV2 = 'b3a42000-1111-4000-8000-000000000002'
 const PLANO = 'b3a42000-3333-4000-8000-000000000001'
 const MODELO = 'b3a42000-4444-4000-8000-000000000001'
-const LEGADO = 'b3a42000-5555-4000-8000-000000000001'
+const OFICIAL = 'b3a42000-5555-4000-8000-000000000001'
 const CANAL_T2 = 'b3a42000-5555-4000-8000-000000000002'
 
 const dono = postgres(process.env.DATABASE_ADMIN_URL!, { max: 2, onnotice: () => {} })
@@ -51,7 +51,7 @@ beforeAll(async () => {
     })
   }
   await dono`INSERT INTO canal_conectado (tenant_id, id, tipo, provedor, nome_amigavel, estado, credenciais_cifradas) VALUES
-    (${T}, ${LEGADO}, 'whatsapp_nao_oficial', 'plugzapi', 'Legado', 'conectado', ${cifrar({ instancia: 'i', token: 't' })}),
+    (${T}, ${OFICIAL}, 'whatsapp_oficial', 'meta_oficial', 'Oficial', 'conectado', ${cifrar({ phoneNumberId: 'p', token: 't' })}),
     (${T2}, ${CANAL_T2}, 'whatsapp_nao_oficial', 'waha', 'Vizinha', 'conectando',
      ${cifrar({ canalId: CANAL_T2, sessao: sessaoDoCanal(CANAL_T2) })})
     ON CONFLICT DO NOTHING`
@@ -83,8 +83,8 @@ describe('Catálogo — o WAHA só é oferecido onde funciona', () => {
     expect(waha.esquemaCredencial.campos).toEqual([])
     expect(waha.capacidades.riscoBanimento).toBe(true)
     expect(waha.aviso).toContain('BANIMENTO')
-    // ⚠️ É o primeiro não-oficial da lista: o caminho padrão.
-    expect(lista.filter((p) => p.codigo === 'waha' || p.codigo === 'plugzapi').map((p) => p.codigo)).toEqual(['waha', 'plugzapi'])
+    // ⚠️ O fornecedor antigo saiu do catálogo (ADR-035): o não-oficial é só este.
+    expect(lista.some((p) => p.codigo === 'plugzapi')).toBe(false)
   })
 
   it('⚠️ sem o serviço configurado, não aparece — e o cadastro recusa com motivo', async () => {
@@ -123,13 +123,13 @@ describe('Cadastro de número WAHA', () => {
 
 describe('Código de pareamento — alternativa ao QR', () => {
   it('telefone inválido → 422 no campo', async () => {
-    const r = await chamar('POST', `/v1/canais/${LEGADO}/codigo-pareamento`, { telefone: '123' })
+    const r = await chamar('POST', `/v1/canais/${OFICIAL}/codigo-pareamento`, { telefone: '123' })
     expect(r.statusCode).toBe(422)
     expect(r.json()).toMatchObject({ erro: 'pareamento.telefone_invalido', detalhe: { campo: 'telefone' } })
   })
 
-  it('provedor que só pareia por QR → 409 com o motivo nomeado', async () => {
-    const r = await chamar('POST', `/v1/canais/${LEGADO}/codigo-pareamento`, { telefone: '5585999990000' })
+  it('provedor sem código de pareamento → 409 com o motivo nomeado', async () => {
+    const r = await chamar('POST', `/v1/canais/${OFICIAL}/codigo-pareamento`, { telefone: '5585999990000' })
     expect([r.statusCode, (r.json() as { erro: string }).erro]).toEqual([409, 'pareamento.sem_codigo'])
   })
 
@@ -153,7 +153,7 @@ describe('Código de pareamento — alternativa ao QR', () => {
       await dono`INSERT INTO usuario_filial (tenant_id, usuario_id, filial_id, papel) VALUES (${T}, ${u}, NULL, ${p})
                  ON CONFLICT (tenant_id, usuario_id) WHERE filial_id IS NULL DO UPDATE SET papel = EXCLUDED.papel`
     }
-    const r = await chamar('POST', `/v1/canais/${LEGADO}/codigo-pareamento`, { telefone: '5585999990000' })
+    const r = await chamar('POST', `/v1/canais/${OFICIAL}/codigo-pareamento`, { telefone: '5585999990000' })
     expect(r.statusCode).toBe(403)
   })
 })

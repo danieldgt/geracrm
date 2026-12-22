@@ -7,7 +7,7 @@ import { modoEfetivoSeguro } from './agente/pipeline/modo-efetivo.js'
  * O QUE O PRODUTO RESPONDE SOZINHO a uma mensagem entrante — e em que ordem.
  *
  * ⚠️ Mora aqui porque há DOIS caminhos de entrada: o webhook do não-oficial
- * (PlugZapi) e o da Meta. Duas cópias desta ordem divergiriam, e o sintoma seria
+ * (WAHA) e o da Meta. Duas cópias desta ordem divergiriam, e o sintoma seria
  * o cliente de um canal recebendo duas automáticas seguidas e o do outro
  * recebendo nenhuma — com ninguém entendendo por quê.
  *

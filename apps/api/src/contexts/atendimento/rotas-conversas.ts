@@ -325,7 +325,7 @@ export async function rotasConversas(app: FastifyInstance): Promise<void> {
             }
           : null,
         // ⚠️ A janela de 24h + template é regra SÓ do WhatsApp Oficial (Meta).
-        //    No não-oficial (PlugZapi) manda texto livre a qualquer hora.
+        //    No não-oficial manda texto livre a qualquer hora.
         exigeJanela24h: dados.conversa.canal_tipo === 'whatsapp_oficial',
         // Tipo de canal — o cabeçalho da conversa pinta o símbolo da marca (multicanal).
         canalTipo: dados.conversa.canal_tipo,
