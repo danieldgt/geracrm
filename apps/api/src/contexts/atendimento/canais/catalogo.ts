@@ -2,6 +2,7 @@ import type { EsquemaCredencial } from '@geracrm/conectores'
 import type { TipoCanal } from '@geracrm/shared'
 import type { CapacidadesCanal } from './porta.js'
 import { CAPACIDADES_PLUGZAPI } from './plugzapi.js'
+import { CAPACIDADES_WAHA } from './waha.js'
 
 /**
  * O catálogo de PROVEDORES de canal — a única lista (ADR-021).
@@ -25,6 +26,8 @@ export interface ProvedorCanal {
   readonly capacidades: CapacidadesCanal
   /** ⚠️ Aviso mostrado na tela. Vazio no oficial; o de risco no não-oficial. */
   readonly aviso?: string
+  /** Oferece o código de pareamento como alternativa ao QR. */
+  readonly pareiaPorCodigo?: boolean
 }
 
 const CAP_OFICIAL: CapacidadesCanal = {
@@ -76,8 +79,23 @@ export const CANAIS: readonly ProvedorCanal[] = [
     },
   },
   {
+    // ⚠️ O caminho não-oficial PADRÃO (ADR-035): serviço nosso, sem instância de
+    //    fornecedor. Não há campo para preencher — o cliente dá um nome e lê o QR.
+    codigo: 'waha',
+    nome: 'WhatsApp por QR (não-oficial)',
+    tipo: 'whatsapp_nao_oficial',
+    oficial: false,
+    descricao: 'Conecta um WhatsApp comum lendo um QR code. Funciona sem o registro na Meta.',
+    capacidades: CAPACIDADES_WAHA,
+    pareiaPorCodigo: true,
+    aviso:
+      'API NÃO-oficial: automatiza um WhatsApp comum. Pode levar ao BANIMENTO do número pela Meta. ' +
+      'Use um número que você aceite perder, e prefira o oficial quando o registro sair.',
+    esquemaCredencial: { campos: [] },
+  },
+  {
     codigo: 'plugzapi',
-    nome: 'PlugZapi (não-oficial)',
+    nome: 'PlugZapi (não-oficial, legado)',
     tipo: 'whatsapp_nao_oficial',
     oficial: false,
     descricao: 'Integra um WhatsApp comum via PlugZapi/Z-API. Funciona sem o registro na Meta.',
@@ -152,4 +170,13 @@ export const CANAIS: readonly ProvedorCanal[] = [
 
 export function provedorPorCodigo(codigo: string): ProvedorCanal | undefined {
   return CANAIS.find((c) => c.codigo === codigo)
+}
+
+/**
+ * Os provedores que este AMBIENTE consegue operar. ⚠️ O WAHA depende de um
+ * serviço nosso configurado: oferecer na tela um caminho que não funciona é
+ * pior que não oferecer.
+ */
+export function provedoresDisponiveis(wahaConfigurado: boolean): readonly ProvedorCanal[] {
+  return CANAIS.filter((c) => c.codigo !== 'waha' || wahaConfigurado)
 }

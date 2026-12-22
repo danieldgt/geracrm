@@ -206,6 +206,28 @@ export function mensagemFalhaQr(status: number, mensagemServidor?: string | null
   return 'Não foi possível gerar o QR. Tente de novo.'
 }
 
+/**
+ * Número para o código de pareamento: só dígitos, com DDI e DDD. Devolve
+ * `null` quando ainda não dá para pedir o código (falta dígito).
+ */
+export function telefoneParaCodigo(valor: string): string | null {
+  const digitos = valor.replace(/\D/g, '')
+  return digitos.length >= 12 && digitos.length <= 15 ? digitos : null
+}
+
+/**
+ * Por que o código de pareamento não saiu. Mesma disciplina do QR: 403 é papel,
+ * 409/422 trazem o motivo nomeado pelo servidor, e servidor fora é dito assim.
+ */
+export function mensagemFalhaCodigo(status: number, mensagemServidor?: string | null, respondeuApi = true): string {
+  if ((status === 409 || status === 422) && mensagemServidor) return mensagemServidor
+  if (status === 403) return 'Só o administrador da conta pode conectar um aparelho. Peça a ele.'
+  if (classificarFalhaDeCarga(status, respondeuApi) === 'servidor_indisponivel') {
+    return 'Servidor do GeraCRM indisponível. Tente de novo em instantes.'
+  }
+  return 'Não foi possível gerar o código. Tente de novo ou use o QR.'
+}
+
 const ROTULOS_MODO:Readonly<Record<string, string>> = {
   desligado: 'Agente desligado',
   sombra: 'Agente em sombra',

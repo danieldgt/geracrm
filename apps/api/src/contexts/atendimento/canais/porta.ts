@@ -3,7 +3,7 @@
  * domínio, nunca pela API do fornecedor (mesma filosofia dos conectores de ERP,
  * ADR-008/021).
  *
- * ⚠️ Oficial (Meta) e não-oficial (PlugZapi) são dois ADAPTADORES desta porta.
+ * ⚠️ Oficial (Meta) e não-oficial (WAHA; PlugZapi, legado) são ADAPTADORES desta porta.
  * O resto do produto (Inbox, campanha, pedido) fala com a porta e não sabe por
  * qual caminho a mensagem foi — só o adaptador conhece o formato do fornecedor.
  *
@@ -187,6 +187,19 @@ export interface PortaCanal {
   baixarMidia?(idMidia: string): Promise<ResultadoMidiaBaixada>
 
   /**
+   * Código de pareamento — a alternativa ao QR: o WhatsApp mostra um campo e a
+   * pessoa digita o código no celular do número. OPCIONAL: o QR é o caminho
+   * principal; só existe onde o provedor oferece.
+   */
+  codigoPareamento?(telefoneE164: string): Promise<ResultadoCodigoPareamento>
+
+  /**
+   * O número saiu da frota: encerra o que o provedor mantém por ele (a sessão
+   * do WhatsApp Web). OPCIONAL e best-effort — nunca lança.
+   */
+  encerrar?(): Promise<void>
+
+  /**
    * Envia um TEMPLATE aprovado (HSM). OPCIONAL — só onde
    * `capacidades.aceitaTemplate` é verdadeira (oficial). É o único envio que a
    * Meta aceita fora da janela de 24h. `variaveis` preenche o corpo na ordem
@@ -201,6 +214,10 @@ export interface TemplateParaEnvio {
   readonly idioma: string
   readonly variaveis: readonly string[]
 }
+
+export type ResultadoCodigoPareamento =
+  | { ok: true; codigo: string }
+  | { ok: false; motivo: string }
 
 export type ResultadoAcaoMensagem =
   | { ok: true }

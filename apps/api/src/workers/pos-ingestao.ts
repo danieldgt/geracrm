@@ -4,7 +4,7 @@ import { responderAutomaticamente } from '../contexts/atendimento/resposta-autom
 import { resolverMidiaMeta } from '../contexts/atendimento/midia/resolver-midia-meta.js'
 import { copiarMidiaEntrante } from '../contexts/atendimento/midia/copiar-entrante.js'
 import { midiaHabilitada } from '../contexts/atendimento/midia/armazenamento.js'
-import { PREFIXO_MIDIA_META } from '../contexts/atendimento/canais/meta-oficial.js'
+import { referenciaDeAdaptador } from '../contexts/atendimento/midia/baixar-entrada.js'
 import type { MidiaExterna } from '../contexts/atendimento/ingestao-mensagem.js'
 
 /**
@@ -212,7 +212,7 @@ async function executar(dono: Sql, t: TarefaVencida, deps: DepsPosIngestao, agor
   const m: MidiaExterna = {
     mensagemId: t.mensagem_id, mensagemCriadoEm: t.mensagem_criado_em, tipo: t.dados.tipo, url, mime: t.dados.mime ?? null,
   }
-  const ok = url.startsWith(PREFIXO_MIDIA_META)
+  const ok = referenciaDeAdaptador(url) !== null
     ? await (deps.resolverMeta ?? resolverMidiaMeta)(t.tenant_id, t.canal_id, m)
     : await (deps.copiar ?? copiarMidiaEntrante)(t.tenant_id, m)
   return ok ? { ok: true, detalhe: 'mídia no nosso bucket' } : { ok: false, detalhe: 'download/cópia falhou' }
